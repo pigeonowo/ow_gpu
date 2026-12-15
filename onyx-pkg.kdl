@@ -3,7 +3,7 @@ package {
     author "jonas" 
     url "" 
     description "Cross-platform WebGPU library for Onyx (native via wgpu-native, web via browser WebGPU)" 
-    version "2.3.0" 
+    version "2.4.0" 
 }
 
 config {
