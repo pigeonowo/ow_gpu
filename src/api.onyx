@@ -762,22 +762,22 @@ release :: #match {
     release_command_buffer,
 }
 
-#overload delete :: (h: &Instance)           { if cast(u32) *h != 0 { release_instance(*h);           *h = cast(Instance) 0;           } }
-#overload delete :: (h: &Adapter)            { if cast(u32) *h != 0 { release_adapter(*h);            *h = cast(Adapter) 0;            } }
-#overload delete :: (h: &Device)             { if cast(u32) *h != 0 { release_device(*h);             *h = cast(Device) 0;             } }
-#overload delete :: (h: &Queue)              { if cast(u32) *h != 0 { release_queue(*h);              *h = cast(Queue) 0;              } }
-#overload delete :: (h: &Surface)            { if cast(u32) *h != 0 { release_surface(*h);            *h = cast(Surface) 0;            } }
-#overload delete :: (h: &ShaderModule)       { if cast(u32) *h != 0 { release_shader_module(*h);      *h = cast(ShaderModule) 0;       } }
-#overload delete :: (h: &Buffer)             { if cast(u32) *h != 0 { release_buffer(*h);             *h = cast(Buffer) 0;             } }
-#overload delete :: (h: &Texture)            { if cast(u32) *h != 0 { release_texture(*h);            *h = cast(Texture) 0;            } }
-#overload delete :: (h: &TextureView)        { if cast(u32) *h != 0 { release_texture_view(*h);       *h = cast(TextureView) 0;        } }
-#overload delete :: (h: &Sampler)            { if cast(u32) *h != 0 { release_sampler(*h);            *h = cast(Sampler) 0;            } }
-#overload delete :: (h: &BindGroupLayout)    { if cast(u32) *h != 0 { release_bind_group_layout(*h);  *h = cast(BindGroupLayout) 0;    } }
-#overload delete :: (h: &BindGroup)          { if cast(u32) *h != 0 { release_bind_group(*h);         *h = cast(BindGroup) 0;          } }
-#overload delete :: (h: &PipelineLayout)     { if cast(u32) *h != 0 { release_pipeline_layout(*h);    *h = cast(PipelineLayout) 0;     } }
-#overload delete :: (h: &RenderPipeline)     { if cast(u32) *h != 0 { release_render_pipeline(*h);    *h = cast(RenderPipeline) 0;     } }
-#overload delete :: (h: &ComputePipeline)    { if cast(u32) *h != 0 { release_compute_pipeline(*h);   *h = cast(ComputePipeline) 0;    } }
-#overload delete :: (h: &CommandEncoder)     { if cast(u32) *h != 0 { release_command_encoder(*h);    *h = cast(CommandEncoder) 0;     } }
-#overload delete :: (h: &RenderPassEncoder)  { if cast(u32) *h != 0 { release_render_pass(*h);        *h = cast(RenderPassEncoder) 0;  } }
-#overload delete :: (h: &ComputePassEncoder) { if cast(u32) *h != 0 { release_compute_pass(*h);       *h = cast(ComputePassEncoder) 0; } }
-#overload delete :: (h: &CommandBuffer)      { if cast(u32) *h != 0 { release_command_buffer(*h);     *h = cast(CommandBuffer) 0;      } }
+#overload builtin.delete :: (h: &Instance)           { if cast(u32) *h != 0 { release_instance(*h);           *h = cast(Instance) 0;           } }
+#overload builtin.delete :: (h: &Adapter)            { if cast(u32) *h != 0 { release_adapter(*h);            *h = cast(Adapter) 0;            } }
+#overload builtin.delete :: (h: &Device)             { if cast(u32) *h != 0 { release_device(*h);             *h = cast(Device) 0;             } }
+#overload builtin.delete :: (h: &Queue)              { if cast(u32) *h != 0 { release_queue(*h);              *h = cast(Queue) 0;              } }
+#overload builtin.delete :: (h: &Surface)            { if cast(u32) *h != 0 { release_surface(*h);            *h = cast(Surface) 0;            } }
+#overload builtin.delete :: (h: &ShaderModule)       { if cast(u32) *h != 0 { release_shader_module(*h);      *h = cast(ShaderModule) 0;       } }
+#overload builtin.delete :: (h: &Buffer)             { if cast(u32) *h != 0 { release_buffer(*h);             *h = cast(Buffer) 0;             } }
+#overload builtin.delete :: (h: &Texture)            { if cast(u32) *h != 0 { release_texture(*h);            *h = cast(Texture) 0;            } }
+#overload builtin.delete :: (h: &TextureView)        { if cast(u32) *h != 0 { release_texture_view(*h);       *h = cast(TextureView) 0;        } }
+#overload builtin.delete :: (h: &Sampler)            { if cast(u32) *h != 0 { release_sampler(*h);            *h = cast(Sampler) 0;            } }
+#overload builtin.delete :: (h: &BindGroupLayout)    { if cast(u32) *h != 0 { release_bind_group_layout(*h);  *h = cast(BindGroupLayout) 0;    } }
+#overload builtin.delete :: (h: &BindGroup)          { if cast(u32) *h != 0 { release_bind_group(*h);         *h = cast(BindGroup) 0;          } }
+#overload builtin.delete :: (h: &PipelineLayout)     { if cast(u32) *h != 0 { release_pipeline_layout(*h);    *h = cast(PipelineLayout) 0;     } }
+#overload builtin.delete :: (h: &RenderPipeline)     { if cast(u32) *h != 0 { release_render_pipeline(*h);    *h = cast(RenderPipeline) 0;     } }
+#overload builtin.delete :: (h: &ComputePipeline)    { if cast(u32) *h != 0 { release_compute_pipeline(*h);   *h = cast(ComputePipeline) 0;    } }
+#overload builtin.delete :: (h: &CommandEncoder)     { if cast(u32) *h != 0 { release_command_encoder(*h);    *h = cast(CommandEncoder) 0;     } }
+#overload builtin.delete :: (h: &RenderPassEncoder)  { if cast(u32) *h != 0 { release_render_pass(*h);        *h = cast(RenderPassEncoder) 0;  } }
+#overload builtin.delete :: (h: &ComputePassEncoder) { if cast(u32) *h != 0 { release_compute_pass(*h);       *h = cast(ComputePassEncoder) 0; } }
+#overload builtin.delete :: (h: &CommandBuffer)      { if cast(u32) *h != 0 { release_command_buffer(*h);     *h = cast(CommandBuffer) 0;      } }
