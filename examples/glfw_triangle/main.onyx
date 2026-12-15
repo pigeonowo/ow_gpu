@@ -160,37 +160,32 @@ main :: () {
             configure_surface(cur_w, cur_h);
         }
 
-        tex := ow_gpu.surface_get_current_texture(g_app.surface);
+        use tex := ow_gpu.surface_get_current_texture(g_app.surface);
         if cast(u32) tex == 0 {
             configure_surface(cur_w, cur_h);
             continue;
         }
-        view := ow_gpu.texture_create_view(tex);
+        use view := ow_gpu.texture_create_view(tex);
+        use enc  := ow_gpu.create_command_encoder(g_app.device);
+        {
+            use pass := ow_gpu.command_encoder_begin_render_pass(enc, .{
+                color_attachments = .[
+                    .{
+                        view        = view,
+                        load_op     = .Clear,
+                        store_op    = .Store,
+                        clear_value = .{ 0.08, 0.10, 0.14, 1.0 },
+                    },
+                ],
+            });
+            ow_gpu.render_pass_set_pipeline(pass, g_app.pipeline);
+            ow_gpu.render_pass_draw(pass, 3);
+            ow_gpu.render_pass_end(pass);
+        }
 
-        enc := ow_gpu.create_command_encoder(g_app.device);
-        pass := ow_gpu.command_encoder_begin_render_pass(enc, .{
-            color_attachments = .[
-                .{
-                    view        = view,
-                    load_op     = .Clear,
-                    store_op    = .Store,
-                    clear_value = .{ 0.08, 0.10, 0.14, 1.0 },
-                },
-            ],
-        });
-        ow_gpu.render_pass_set_pipeline(pass, g_app.pipeline);
-        ow_gpu.render_pass_draw(pass, 3);
-        ow_gpu.render_pass_end(pass);
-        ow_gpu.release_render_pass(pass);
-
-        cmd := ow_gpu.command_encoder_finish(enc);
-        ow_gpu.release_command_encoder(enc);
+        use cmd := ow_gpu.command_encoder_finish(enc);
         ow_gpu.queue_submit(g_app.queue, .[cmd]);
-        ow_gpu.release_command_buffer(cmd);
-
         ow_gpu.surface_present(g_app.surface);
-        ow_gpu.release_texture_view(view);
-        ow_gpu.release_texture(tex);
 
         // Reset per-frame scratch allocations
         alloc.clear_temp_allocator();
