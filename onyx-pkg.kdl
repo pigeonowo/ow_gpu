@@ -1,17 +1,18 @@
 package {
-    name "ow_gpu"
-    author "jonas"
-    url ""
-    description "Cross-platform WebGPU library for Onyx (native via wgpu-native, web via browser WebGPU)"
-    version "0.1.0"
+    name "ow_gpu" 
+    author "jonas" 
+    url "" 
+    description "Cross-platform WebGPU library for Onyx (native via wgpu-native, web via browser WebGPU)" 
+    version "1.0.0" 
 }
 
 config {
-    dependency_source_path "./lib"
-    dependency_binary_path "./bin"
+    dependency_source_path "./lib" 
+    dependency_binary_path "./bin" 
 }
 
 native {
-    library "onyx_ow_gpu"
-    build "onyx run build.onyx"
+    library "onyx_ow_gpu" 
+    build "onyx run build.onyx" 
 }
+
