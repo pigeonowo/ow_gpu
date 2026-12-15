@@ -1,0 +1,203 @@
+// Native GLFW + ow_gpu Triangle Window Example (using official onyx-lang/pkg-glfw3)
+//
+// Sync official glfw3 package once:
+//   cd examples/glfw_triangle && onyx sync
+//
+// Run the native WebGPU window:
+//   cd examples/glfw_triangle && onyx run main.onyx
+
+#load "./lib/packages"
+#load "../../module"
+
+#library_path "../.."
+
+use core {*}
+use glfw3 {*}
+use ow_gpu
+
+TRIANGLE_WGSL :: """
+struct VsOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) color: vec3<f32>,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) idx: u32) -> VsOut {
+    var positions = array<vec2<f32>, 3>(
+        vec2<f32>( 0.0,  0.65),
+        vec2<f32>(-0.65, -0.65),
+        vec2<f32>( 0.65, -0.65),
+    );
+    var colors = array<vec3<f32>, 3>(
+        vec3<f32>(1.0, 0.2, 0.3),
+        vec3<f32>(0.2, 1.0, 0.3),
+        vec3<f32>(0.2, 0.4, 1.0),
+    );
+    var out: VsOut;
+    out.pos = vec4<f32>(positions[idx], 0.0, 1.0);
+    out.color = colors[idx];
+    return out;
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(in.color, 1.0);
+}
+"""
+
+App :: struct {
+    window:   GLFWwindow_p;
+    width:    u32;
+    height:   u32;
+    instance: ow_gpu.Instance;
+    surface:  ow_gpu.Surface;
+    adapter:  ow_gpu.Adapter;
+    device:   ow_gpu.Device;
+    queue:    ow_gpu.Queue;
+    pipeline: ow_gpu.RenderPipeline;
+    format:   ow_gpu.TextureFormat;
+    ready:    bool;
+}
+
+g_app: App
+
+configure_surface :: (w: u32, h: u32) {
+    if w == 0 || h == 0 do return;
+    g_app.width  = w;
+    g_app.height = h;
+    ow_gpu.surface_configure(g_app.surface, .{
+        device       = g_app.device,
+        format       = g_app.format,
+        usage        = .RenderAttachment,
+        width        = w,
+        height       = h,
+        present_mode = .Fifo,
+    });
+}
+
+on_device :: (status: ow_gpu.Status, device: ow_gpu.Device, userdata: rawptr) {
+    if status != .Success || cast(u32) device == 0 {
+        printf("[glfw_triangle] ERROR: request_device failed\n");
+        return;
+    }
+
+    g_app.device = device;
+    g_app.queue  = ow_gpu.device_get_queue(device);
+    g_app.format = ow_gpu.surface_get_preferred_format(g_app.surface, g_app.adapter);
+
+    fb_w, fb_h: i32;
+    glfwGetFramebufferSize(g_app.window, &fb_w, &fb_h);
+    configure_surface(cast(u32) fb_w, cast(u32) fb_h);
+
+    shader := ow_gpu.create_shader_module_wgsl(device, TRIANGLE_WGSL, "triangle_wgsl");
+    g_app.pipeline = ow_gpu.create_render_pipeline(device, .{
+        label           = "triangle_pipeline",
+        vertex_module   = shader,
+        vertex_entry    = "vs_main",
+        fragment_module = shader,
+        fragment_entry  = "fs_main",
+        color_targets   = .[ .{ format = g_app.format } ],
+    });
+    ow_gpu.release_shader_module(shader);
+    g_app.ready = true;
+}
+
+on_adapter :: (status: ow_gpu.Status, adapter: ow_gpu.Adapter, userdata: rawptr) {
+    if status != .Success || cast(u32) adapter == 0 {
+        printf("[glfw_triangle] ERROR: request_adapter failed\n");
+        return;
+    }
+    g_app.adapter = adapter;
+    ow_gpu.request_device(adapter, on_device, label="glfw_triangle_device");
+}
+
+main :: () {
+    if !glfwInit() {
+        printf("[glfw_triangle] ERROR: glfwInit failed\n");
+        return;
+    }
+    defer glfwTerminate();
+
+    // Crucial for WebGPU: disable OpenGL context creation
+    glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+
+    g_app.window = glfwCreateWindow(800, 600, "ow_gpu + official glfw3");
+    if cast(u64) g_app.window == 0 {
+        printf("[glfw_triangle] ERROR: glfwCreateWindow failed\n");
+        return;
+    }
+    defer glfwDestroyWindow(g_app.window);
+
+    g_app.instance = ow_gpu.create_instance();
+    defer ow_gpu.release_instance(g_app.instance);
+
+    g_app.surface = ow_gpu.create_surface_from_glfw_window(g_app.instance, cast(u64) g_app.window);
+    if cast(u32) g_app.surface == 0 {
+        printf("[glfw_triangle] ERROR: Failed to create WebGPU surface from GLFW window\n");
+        return;
+    }
+    defer ow_gpu.release_surface(g_app.surface);
+
+    ow_gpu.request_adapter(g_app.instance, .{
+        compatible_surface = g_app.surface,
+        power_preference   = .HighPerformance,
+    }, on_adapter);
+
+    if !g_app.ready do return;
+
+    printf("[glfw_triangle] Rendering in native GLFW window (close window to exit)...\n");
+
+    while !glfwWindowShouldClose(g_app.window) {
+        glfwPollEvents();
+
+        fb_w, fb_h: i32;
+        glfwGetFramebufferSize(g_app.window, &fb_w, &fb_h);
+        if fb_w <= 0 || fb_h <= 0 do continue;
+
+        cur_w := cast(u32) fb_w;
+        cur_h := cast(u32) fb_h;
+        if cur_w != g_app.width || cur_h != g_app.height {
+            configure_surface(cur_w, cur_h);
+        }
+
+        tex := ow_gpu.surface_get_current_texture(g_app.surface);
+        if cast(u32) tex == 0 {
+            configure_surface(cur_w, cur_h);
+            continue;
+        }
+        view := ow_gpu.texture_create_view(tex);
+
+        enc := ow_gpu.create_command_encoder(g_app.device);
+        pass := ow_gpu.command_encoder_begin_render_pass(enc, .{
+            color_attachments = .[
+                .{
+                    view        = view,
+                    load_op     = .Clear,
+                    store_op    = .Store,
+                    clear_value = .{ 0.08, 0.10, 0.14, 1.0 },
+                },
+            ],
+        });
+        ow_gpu.render_pass_set_pipeline(pass, g_app.pipeline);
+        ow_gpu.render_pass_draw(pass, 3);
+        ow_gpu.render_pass_end(pass);
+        ow_gpu.release_render_pass(pass);
+
+        cmd := ow_gpu.command_encoder_finish(enc);
+        ow_gpu.release_command_encoder(enc);
+        ow_gpu.queue_submit(g_app.queue, .[cmd]);
+        ow_gpu.release_command_buffer(cmd);
+
+        ow_gpu.surface_present(g_app.surface);
+        ow_gpu.release_texture_view(view);
+        ow_gpu.release_texture(tex);
+
+        // Reset per-frame scratch allocations
+        alloc.clear_temp_allocator();
+    }
+
+    ow_gpu.release_render_pipeline(g_app.pipeline);
+    ow_gpu.release_queue(g_app.queue);
+    ow_gpu.release_device(g_app.device);
+    ow_gpu.release_adapter(g_app.adapter);
+}

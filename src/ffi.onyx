@@ -1,0 +1,129 @@
+package ow_gpu
+
+use runtime
+
+#if runtime.runtime == .Onyx {
+    #library "onyx_ow_gpu"
+}
+
+#package {
+    #foreign "onyx_ow_gpu" {
+        // ---- Lifecycle & Instance ----
+        __create_instance          :: () -> u32 ---
+        __release_instance         :: (inst: u32) -> void ---
+        __instance_process_events  :: (inst: u32) -> void ---
+
+        // ---- Surfaces ----
+        __create_surface_from_canvas       :: (inst: u32, selector: str) -> u32 ---
+        __create_surface_from_xlib         :: (inst: u32, display: u64, window: u64) -> u32 ---
+        __create_surface_from_wayland      :: (inst: u32, display: u64, surface: u64) -> u32 ---
+        __create_surface_from_metal_layer  :: (inst: u32, layer: u64) -> u32 ---
+        __create_surface_from_windows_hwnd :: (inst: u32, hinstance: u64, hwnd: u64) -> u32 ---
+        __create_surface_from_glfw_window  :: (inst: u32, glfw_window: u64) -> u32 ---
+        __surface_configure                :: (surface: u32, device: u32, format: u32, usage: u32, width: u32, height: u32, present_mode: u32, alpha_mode: u32) -> void ---
+        __surface_get_preferred_format     :: (surface: u32, adapter: u32) -> u32 ---
+        __surface_get_current_texture      :: (surface: u32) -> u32 ---
+        __surface_present                  :: (surface: u32) -> void ---
+        __release_surface                  :: (surface: u32) -> void ---
+
+        // ---- Adapter & Device ----
+        __request_adapter :: (inst: u32, surface: u32, power_pref: u32, force_fallback: u32, cb_id: u32) -> void ---
+        __release_adapter :: (adapter: u32) -> void ---
+
+        __request_device  :: (adapter: u32, label: str, cb_id: u32) -> void ---
+        __device_get_queue :: (device: u32) -> u32 ---
+        __device_poll     :: (device: u32, wait: u32) -> u32 ---
+        __release_device  :: (device: u32) -> void ---
+        __release_queue   :: (queue: u32) -> void ---
+
+        // ---- Shaders ----
+        __create_shader_module_wgsl :: (device: u32, label: str, code: str) -> u32 ---
+        __release_shader_module     :: (shader: u32) -> void ---
+
+        // ---- Buffers ----
+        __create_buffer           :: (device: u32, label: str, size: u64, usage: u32, mapped_at_creation: u32) -> u32 ---
+        __buffer_get_size         :: (buffer: u32) -> u64 ---
+        __buffer_map_async        :: (buffer: u32, mode: u32, offset: u64, size: u64, cb_id: u32) -> void ---
+        __buffer_read_mapped      :: (buffer: u32, offset: u64, dst: [] u8) -> u32 ---
+        __buffer_write_mapped     :: (buffer: u32, offset: u64, src: [] u8) -> u32 ---
+        __buffer_unmap            :: (buffer: u32) -> void ---
+        __buffer_destroy          :: (buffer: u32) -> void ---
+        __release_buffer          :: (buffer: u32) -> void ---
+
+        // ---- Textures & Samplers ----
+        __create_texture          :: (device: u32, label: str, width: u32, height: u32, depth: u32, mips: u32, samples: u32, dim: u32, format: u32, usage: u32) -> u32 ---
+        __texture_create_view     :: (texture: u32, format: u32, dim: u32, base_mip: u32, mip_count: u32, base_layer: u32, layer_count: u32) -> u32 ---
+        __texture_destroy         :: (texture: u32) -> void ---
+        __release_texture         :: (texture: u32) -> void ---
+        __release_texture_view    :: (view: u32) -> void ---
+
+        __create_sampler          :: (device: u32, addr_u: u32, addr_v: u32, addr_w: u32, mag: u32, min: u32, mipmap: u32, lod_min: f32, lod_max: f32, compare: u32, max_aniso: u32) -> u32 ---
+        __release_sampler         :: (sampler: u32) -> void ---
+
+        // ---- Bind Groups & Pipeline Layouts ----
+        __create_bind_group_layout :: (device: u32, label: str, entries: [] RawBindGroupLayoutEntry) -> u32 ---
+        __release_bind_group_layout :: (layout: u32) -> void ---
+
+        __create_bind_group        :: (device: u32, label: str, layout: u32, entries: [] RawBindGroupEntry) -> u32 ---
+        __release_bind_group       :: (group: u32) -> void ---
+
+        __create_pipeline_layout   :: (device: u32, label: str, layouts: [] u32) -> u32 ---
+        __release_pipeline_layout  :: (layout: u32) -> void ---
+
+        // ---- Pipelines ----
+        __create_compute_pipeline  :: (device: u32, label: str, layout: u32, module: u32, entry: str) -> u32 ---
+        __compute_pipeline_get_bind_group_layout :: (pipeline: u32, group_index: u32) -> u32 ---
+        __release_compute_pipeline :: (pipeline: u32) -> void ---
+
+        __create_render_pipeline   :: (
+            device: u32,
+            label: str,
+            desc: &RawRenderPipelineDesc,
+            vs_entry: str,
+            fs_entry: str,
+            vb_layouts: [] RawVertexBufferLayout,
+            v_attrs: [] RawVertexAttribute,
+            color_targets: [] RawColorTarget
+        ) -> u32 ---
+        __render_pipeline_get_bind_group_layout :: (pipeline: u32, group_index: u32) -> u32 ---
+        __release_render_pipeline  :: (pipeline: u32) -> void ---
+
+        // ---- Queue Operations ----
+        __queue_write_buffer       :: (queue: u32, buffer: u32, buffer_offset: u64, data: [] u8) -> void ---
+        __queue_write_texture      :: (queue: u32, texture: u32, mip_level: u32, origin_x: u32, origin_y: u32, origin_z: u32, width: u32, height: u32, depth: u32, bytes_per_row: u32, rows_per_image: u32, data: [] u8) -> void ---
+        __queue_submit             :: (queue: u32, command_buffers: [] u32) -> void ---
+
+        // ---- Command Encoder ----
+        __create_command_encoder              :: (device: u32, label: str) -> u32 ---
+        __command_encoder_copy_buffer_to_buffer :: (encoder: u32, src: u32, src_off: u64, dst: u32, dst_off: u64, size: u64) -> void ---
+        __command_encoder_copy_texture_to_buffer :: (encoder: u32, texture: u32, mip_level: u32, origin_x: u32, origin_y: u32, origin_z: u32, buffer: u32, buffer_offset: u64, bytes_per_row: u32, rows_per_image: u32, width: u32, height: u32, depth: u32) -> void ---
+        __command_encoder_copy_buffer_to_texture :: (encoder: u32, buffer: u32, buffer_offset: u64, bytes_per_row: u32, rows_per_image: u32, texture: u32, mip_level: u32, origin_x: u32, origin_y: u32, origin_z: u32, width: u32, height: u32, depth: u32) -> void ---
+        __command_encoder_begin_compute_pass  :: (encoder: u32, label: str) -> u32 ---
+        __command_encoder_begin_render_pass   :: (encoder: u32, label: str, colors: [] RawRenderPassColorAttachment, depth: &RawRenderPassDepthStencil) -> u32 ---
+        __command_encoder_finish              :: (encoder: u32, label: str) -> u32 ---
+        __release_command_encoder             :: (encoder: u32) -> void ---
+        __release_command_buffer              :: (cmd_buf: u32) -> void ---
+
+        // ---- Compute Pass Encoder ----
+        __compute_pass_set_pipeline           :: (pass: u32, pipeline: u32) -> void ---
+        __compute_pass_set_bind_group         :: (pass: u32, index: u32, group: u32, dynamic_offsets: [] u32) -> void ---
+        __compute_pass_dispatch_workgroups    :: (pass: u32, x: u32, y: u32, z: u32) -> void ---
+        __compute_pass_end                    :: (pass: u32) -> void ---
+        __release_compute_pass                :: (pass: u32) -> void ---
+
+        // ---- Render Pass Encoder ----
+        __render_pass_set_pipeline            :: (pass: u32, pipeline: u32) -> void ---
+        __render_pass_set_bind_group          :: (pass: u32, index: u32, group: u32, dynamic_offsets: [] u32) -> void ---
+        __render_pass_set_vertex_buffer       :: (pass: u32, slot: u32, buffer: u32, offset: u64, size: u64) -> void ---
+        __render_pass_set_index_buffer        :: (pass: u32, buffer: u32, format: u32, offset: u64, size: u64) -> void ---
+        __render_pass_set_viewport            :: (pass: u32, x: f32, y: f32, width: f32, height: f32, min_depth: f32, max_depth: f32) -> void ---
+        __render_pass_set_scissor_rect        :: (pass: u32, x: u32, y: u32, width: u32, height: u32) -> void ---
+        __render_pass_draw                    :: (pass: u32, vertex_count: u32, instance_count: u32, first_vertex: u32, first_instance: u32) -> void ---
+        __render_pass_draw_indexed            :: (pass: u32, index_count: u32, instance_count: u32, first_index: u32, base_vertex: i32, first_instance: u32) -> void ---
+        __render_pass_end                     :: (pass: u32) -> void ---
+        __release_render_pass                 :: (pass: u32) -> void ---
+
+        // ---- Web / Frame Loop Helper ----
+        __request_animation_frame             :: (cb_id: u32) -> void ---
+    }
+}

@@ -1,0 +1,10 @@
+vendor/
+*.so
+*.dylib
+*.dll
+*.wasm
+*.wasm.js
+out.ppm
+out.png
+bin/
+lib/

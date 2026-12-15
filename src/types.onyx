@@ -1,0 +1,526 @@
+package ow_gpu
+
+// ============================================================================
+// Opaque GPU Object Handles (u32 handle table indices; 0 = null / invalid)
+// ============================================================================
+
+Instance           :: #distinct u32
+Adapter            :: #distinct u32
+Device             :: #distinct u32
+Queue              :: #distinct u32
+Surface            :: #distinct u32
+ShaderModule       :: #distinct u32
+Buffer             :: #distinct u32
+Texture            :: #distinct u32
+TextureView        :: #distinct u32
+Sampler            :: #distinct u32
+BindGroupLayout    :: #distinct u32
+BindGroup          :: #distinct u32
+PipelineLayout     :: #distinct u32
+RenderPipeline     :: #distinct u32
+ComputePipeline    :: #distinct u32
+CommandEncoder     :: #distinct u32
+RenderPassEncoder  :: #distinct u32
+ComputePassEncoder :: #distinct u32
+CommandBuffer      :: #distinct u32
+
+WHOLE_SIZE :: ~cast(u64) 0
+
+// ============================================================================
+// Status & Power / Mode Enums
+// ============================================================================
+
+Status :: enum (u32) {
+    Success :: 0;
+    Error   :: 1;
+}
+
+PowerPreference :: enum (u32) {
+    Undefined       :: 0;
+    LowPower        :: 1;
+    HighPerformance :: 2;
+}
+
+PresentMode :: enum (u32) {
+    Fifo        :: 0;
+    FifoRelaxed :: 1;
+    Immediate   :: 2;
+    Mailbox     :: 3;
+}
+
+CompositeAlphaMode :: enum (u32) {
+    Auto          :: 0;
+    Opaque        :: 1;
+    Premultiplied :: 2;
+}
+
+// ============================================================================
+// Bitflag Enums (#flags before backing type)
+// ============================================================================
+
+BufferUsage :: enum #flags (u32) {
+    MapRead      :: 0x0001;
+    MapWrite     :: 0x0002;
+    CopySrc      :: 0x0004;
+    CopyDst      :: 0x0008;
+    Index        :: 0x0010;
+    Vertex       :: 0x0020;
+    Uniform      :: 0x0040;
+    Storage      :: 0x0080;
+    Indirect     :: 0x0100;
+    QueryResolve :: 0x0200;
+}
+
+MapMode :: enum #flags (u32) {
+    Read  :: 0x0001;
+    Write :: 0x0002;
+}
+
+ShaderStage :: enum #flags (u32) {
+    Vertex   :: 0x0001;
+    Fragment :: 0x0002;
+    Compute  :: 0x0004;
+}
+
+TextureUsage :: enum #flags (u32) {
+    CopySrc          :: 0x0001;
+    CopyDst          :: 0x0002;
+    TextureBinding   :: 0x0004;
+    StorageBinding   :: 0x0008;
+    RenderAttachment :: 0x0010;
+}
+
+ColorWriteMask :: enum #flags (u32) {
+    Red   :: 0x0001;
+    Green :: 0x0002;
+    Blue  :: 0x0004;
+    Alpha :: 0x0008;
+    All   :: 0x000F;
+}
+
+// ============================================================================
+// Core WebGPU Enums (portable numeric IDs mapped in native C and Web JS)
+// ============================================================================
+
+TextureFormat :: enum (u32) {
+    Undefined           :: 0;
+    R8Unorm             :: 1;
+    RG8Unorm            :: 2;
+    RGBA8Unorm          :: 3;
+    RGBA8UnormSrgb      :: 4;
+    BGRA8Unorm          :: 5;
+    BGRA8UnormSrgb      :: 6;
+    R16Float            :: 7;
+    RG16Float           :: 8;
+    RGBA16Float         :: 9;
+    R32Float            :: 10;
+    RG32Float           :: 11;
+    RGBA32Float         :: 12;
+    R32Uint             :: 13;
+    RGBA32Uint          :: 14;
+    Depth16Unorm        :: 15;
+    Depth24Plus         :: 16;
+    Depth24PlusStencil8 :: 17;
+    Depth32Float        :: 18;
+}
+
+TextureDimension :: enum (u32) {
+    D1 :: 1;
+    D2 :: 2;
+    D3 :: 3;
+}
+
+TextureViewDimension :: enum (u32) {
+    Undefined :: 0;
+    D1        :: 1;
+    D2        :: 2;
+    D2Array   :: 3;
+    Cube      :: 4;
+    CubeArray :: 5;
+    D3        :: 6;
+}
+
+AddressMode :: enum (u32) {
+    ClampToEdge  :: 0;
+    Repeat       :: 1;
+    MirrorRepeat :: 2;
+}
+
+FilterMode :: enum (u32) {
+    Nearest :: 0;
+    Linear  :: 1;
+}
+
+PrimitiveTopology :: enum (u32) {
+    PointList     :: 0;
+    LineList      :: 1;
+    LineStrip     :: 2;
+    TriangleList  :: 3;
+    TriangleStrip :: 4;
+}
+
+FrontFace :: enum (u32) {
+    CCW :: 0;
+    CW  :: 1;
+}
+
+CullMode :: enum (u32) {
+    None  :: 0;
+    Front :: 1;
+    Back  :: 2;
+}
+
+CompareFunction :: enum (u32) {
+    Undefined    :: 0;
+    Never        :: 1;
+    Less         :: 2;
+    Equal        :: 3;
+    LessEqual    :: 4;
+    Greater      :: 5;
+    NotEqual     :: 6;
+    GreaterEqual :: 7;
+    Always       :: 8;
+}
+
+LoadOp :: enum (u32) {
+    Undefined :: 0;
+    Load      :: 1;
+    Clear     :: 2;
+}
+
+StoreOp :: enum (u32) {
+    Undefined :: 0;
+    Store     :: 1;
+    Discard   :: 2;
+}
+
+IndexFormat :: enum (u32) {
+    Uint16 :: 1;
+    Uint32 :: 2;
+}
+
+VertexStepMode :: enum (u32) {
+    Vertex   :: 0;
+    Instance :: 1;
+}
+
+VertexFormat :: enum (u32) {
+    Float32   :: 1;
+    Float32x2 :: 2;
+    Float32x3 :: 3;
+    Float32x4 :: 4;
+    Uint32    :: 5;
+    Uint32x2  :: 6;
+    Uint32x3  :: 7;
+    Uint32x4  :: 8;
+    Sint32    :: 9;
+    Sint32x2  :: 10;
+    Sint32x3  :: 11;
+    Sint32x4  :: 12;
+    Unorm8x4  :: 13;
+}
+
+BufferBindingType :: enum (u32) {
+    Undefined       :: 0;
+    Uniform         :: 1;
+    Storage         :: 2;
+    ReadOnlyStorage :: 3;
+}
+
+SamplerBindingType :: enum (u32) {
+    Undefined    :: 0;
+    Filtering    :: 1;
+    NonFiltering :: 2;
+    Comparison   :: 3;
+}
+
+TextureSampleType :: enum (u32) {
+    Undefined         :: 0;
+    Float             :: 1;
+    UnfilterableFloat :: 2;
+    Depth             :: 3;
+    Sint              :: 4;
+    Uint              :: 5;
+}
+
+BindingResourceKind :: enum (u32) {
+    Buffer      :: 1;
+    Sampler     :: 2;
+    TextureView :: 3;
+}
+
+BlendFactor :: enum (u32) {
+    Zero             :: 0;
+    One              :: 1;
+    Src              :: 2;
+    OneMinusSrc      :: 3;
+    SrcAlpha         :: 4;
+    OneMinusSrcAlpha :: 5;
+    Dst              :: 6;
+    OneMinusDst      :: 7;
+    DstAlpha         :: 8;
+    OneMinusDstAlpha :: 9;
+}
+
+BlendOperation :: enum (u32) {
+    Add             :: 0;
+    Subtract        :: 1;
+    ReverseSubtract :: 2;
+    Min             :: 3;
+    Max             :: 4;
+}
+
+// ============================================================================
+// High-Level Onyx Descriptors
+// ============================================================================
+
+Color :: struct {
+    r: f64 = 0.0;
+    g: f64 = 0.0;
+    b: f64 = 0.0;
+    a: f64 = 1.0;
+}
+
+RequestAdapterOptions :: struct {
+    compatible_surface: Surface = cast(Surface) 0;
+    power_preference: PowerPreference = .HighPerformance;
+    force_fallback_adapter: bool = false;
+}
+
+SurfaceConfiguration :: struct {
+    device: Device;
+    format: TextureFormat = .BGRA8Unorm;
+    usage: TextureUsage = .RenderAttachment;
+    width: u32;
+    height: u32;
+    present_mode: PresentMode = .Fifo;
+    alpha_mode: CompositeAlphaMode = .Auto;
+}
+
+BufferDescriptor :: struct {
+    label: str = "";
+    size: u64;
+    usage: BufferUsage;
+    mapped_at_creation: bool = false;
+}
+
+TextureDescriptor :: struct {
+    label: str = "";
+    width: u32;
+    height: u32 = 1;
+    depth_or_array_layers: u32 = 1;
+    mip_level_count: u32 = 1;
+    sample_count: u32 = 1;
+    dimension: TextureDimension = .D2;
+    format: TextureFormat = .RGBA8Unorm;
+    usage: TextureUsage;
+}
+
+SamplerDescriptor :: struct {
+    address_mode_u: AddressMode = .ClampToEdge;
+    address_mode_v: AddressMode = .ClampToEdge;
+    address_mode_w: AddressMode = .ClampToEdge;
+    mag_filter: FilterMode = .Linear;
+    min_filter: FilterMode = .Linear;
+    mipmap_filter: FilterMode = .Nearest;
+    lod_min_clamp: f32 = 0.0f;
+    lod_max_clamp: f32 = 32.0f;
+    compare: CompareFunction = .Undefined;
+    max_anisotropy: u16 = 1;
+}
+
+BindGroupLayoutEntry :: struct {
+    binding: u32;
+    visibility: ShaderStage;
+    kind: BindingResourceKind = .Buffer;
+    buffer_type: BufferBindingType = .Uniform;
+    buffer_has_dynamic_offset: bool = false;
+    buffer_min_binding_size: u64 = 0;
+    sampler_type: SamplerBindingType = .Filtering;
+    texture_sample_type: TextureSampleType = .Float;
+    texture_view_dimension: TextureViewDimension = .D2;
+    texture_multisampled: bool = false;
+}
+
+BindGroupEntry :: struct {
+    binding: u32;
+    kind: BindingResourceKind = .Buffer;
+    buffer: Buffer = cast(Buffer) 0;
+    offset: u64 = 0;
+    size: u64 = WHOLE_SIZE;
+    sampler: Sampler = cast(Sampler) 0;
+    texture_view: TextureView = cast(TextureView) 0;
+}
+
+VertexAttribute :: struct {
+    format: VertexFormat;
+    offset: u64;
+    shader_location: u32;
+}
+
+VertexBufferLayout :: struct {
+    array_stride: u64;
+    step_mode: VertexStepMode = .Vertex;
+    attributes: [] VertexAttribute = .[];
+}
+
+BlendComponent :: struct {
+    operation: BlendOperation = .Add;
+    src_factor: BlendFactor = .One;
+    dst_factor: BlendFactor = .Zero;
+}
+
+BlendState :: struct {
+    enabled: bool = false;
+    color: BlendComponent = .{};
+    alpha: BlendComponent = .{};
+}
+
+ColorTargetState :: struct {
+    format: TextureFormat = .BGRA8Unorm;
+    blend: BlendState = .{};
+    write_mask: ColorWriteMask = .All;
+}
+
+DepthStencilState :: struct {
+    enabled: bool = false;
+    format: TextureFormat = .Depth24Plus;
+    depth_write_enabled: bool = true;
+    depth_compare: CompareFunction = .Less;
+}
+
+RenderPipelineDescriptor :: struct {
+    label: str = "";
+    layout: PipelineLayout = cast(PipelineLayout) 0; // 0 = auto layout
+    vertex_module: ShaderModule;
+    vertex_entry: str = "vs_main";
+    vertex_buffers: [] VertexBufferLayout = .[];
+    fragment_module: ShaderModule = cast(ShaderModule) 0; // 0 = no fragment stage
+    fragment_entry: str = "fs_main";
+    color_targets: [] ColorTargetState = .[];
+    topology: PrimitiveTopology = .TriangleList;
+    front_face: FrontFace = .CCW;
+    cull_mode: CullMode = .None;
+    depth_stencil: DepthStencilState = .{};
+    sample_count: u32 = 1;
+}
+
+ComputePipelineDescriptor :: struct {
+    label: str = "";
+    layout: PipelineLayout = cast(PipelineLayout) 0; // 0 = auto layout
+    module: ShaderModule;
+    entry_point: str = "cs_main";
+}
+
+RenderPassColorAttachment :: struct {
+    view: TextureView;
+    resolve_target: TextureView = cast(TextureView) 0;
+    load_op: LoadOp = .Clear;
+    store_op: StoreOp = .Store;
+    clear_value: Color = .{};
+}
+
+RenderPassDepthStencilAttachment :: struct {
+    enabled: bool = false;
+    view: TextureView = cast(TextureView) 0;
+    depth_load_op: LoadOp = .Clear;
+    depth_store_op: StoreOp = .Store;
+    depth_clear_value: f32 = 1.0f;
+    depth_read_only: bool = false;
+}
+
+RenderPassDescriptor :: struct {
+    color_attachments: [] RenderPassColorAttachment = .[];
+    depth_stencil: RenderPassDepthStencilAttachment = .{};
+}
+
+// ============================================================================
+// Flat POD FFI Structs (no pointers; identical byte layout in C and JS)
+// ============================================================================
+
+#package {
+    RawBindGroupLayoutEntry :: struct {
+        binding: u32;                   // offset 0
+        visibility: u32;                // offset 4
+        kind: u32;                      // offset 8
+        buffer_type: u32;               // offset 12
+        buffer_has_dynamic_offset: u32; // offset 16
+        sampler_type: u32;              // offset 20
+        buffer_min_binding_size: u64;   // offset 24
+        texture_sample_type: u32;       // offset 32
+        texture_view_dimension: u32;    // offset 36
+        texture_multisampled: u32;      // offset 40
+        _pad: u32;                      // offset 44 (total: 48 bytes)
+    }
+
+    RawBindGroupEntry :: struct {
+        binding: u32;      // offset 0
+        kind: u32;         // offset 4
+        handle: u32;       // offset 8 (buffer, sampler, or texture_view)
+        _pad: u32;         // offset 12
+        offset: u64;       // offset 16
+        size: u64;         // offset 24 (total: 32 bytes)
+    }
+
+    RawVertexAttribute :: struct {
+        format: u32;          // offset 0
+        shader_location: u32; // offset 4
+        offset: u64;          // offset 8 (total: 16 bytes)
+    }
+
+    RawVertexBufferLayout :: struct {
+        array_stride: u64;    // offset 0
+        step_mode: u32;       // offset 8
+        attr_start: u32;      // offset 12 (index into flat RawVertexAttribute array)
+        attr_count: u32;      // offset 16
+        _pad: u32;            // offset 20 (total: 24 bytes)
+    }
+
+    RawColorTarget :: struct {
+        format: u32;           // offset 0
+        write_mask: u32;       // offset 4
+        blend_enabled: u32;    // offset 8
+        color_op: u32;         // offset 12
+        color_src: u32;        // offset 16
+        color_dst: u32;        // offset 20
+        alpha_op: u32;         // offset 24
+        alpha_src: u32;        // offset 28
+        alpha_dst: u32;        // offset 32
+        _pad: u32;             // offset 36 (total: 40 bytes)
+    }
+
+    RawRenderPassColorAttachment :: struct {
+        view: u32;           // offset 0
+        resolve_target: u32; // offset 4
+        load_op: u32;        // offset 8
+        store_op: u32;       // offset 12
+        clear_r: f64;        // offset 16
+        clear_g: f64;        // offset 24
+        clear_b: f64;        // offset 32
+        clear_a: f64;        // offset 40 (total: 48 bytes)
+    }
+
+    RawRenderPassDepthStencil :: struct {
+        enabled: u32;           // offset 0
+        view: u32;              // offset 4
+        depth_load_op: u32;     // offset 8
+        depth_store_op: u32;    // offset 12
+        depth_clear_value: f32; // offset 16
+        depth_read_only: u32;   // offset 20 (total: 24 bytes)
+    }
+
+    RawRenderPipelineDesc :: struct {
+        layout: u32;               // offset 0
+        vertex_module: u32;        // offset 4
+        fragment_module: u32;      // offset 8
+        topology: u32;             // offset 12
+        front_face: u32;           // offset 16
+        cull_mode: u32;            // offset 20
+        sample_count: u32;         // offset 24
+        depth_enabled: u32;        // offset 28
+        depth_format: u32;         // offset 32
+        depth_write_enabled: u32;  // offset 36
+        depth_compare: u32;        // offset 40
+        _pad: u32;                 // offset 44 (total: 48 bytes)
+    }
+}

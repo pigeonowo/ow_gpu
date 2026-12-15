@@ -1,0 +1,17 @@
+package {
+    name "glfw_triangle" 
+    author "jonas" 
+    url "" 
+    description "Native WebGPU triangle window using official Onyx glfw3 package and ow_gpu" 
+    version "0.1.0" 
+}
+
+config {
+    dependency_source_path "./lib" 
+    dependency_binary_path "./bin" 
+}
+
+dependencies {
+    glfw3 "0.0.7" git="http://github.com/onyx-lang/pkg-glfw3" 
+}
+

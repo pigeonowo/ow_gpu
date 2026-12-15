@@ -1,0 +1,286 @@
+use core {*}
+use runtime
+
+WGPU_NATIVE_VERSION :: "v29.0.1.1"
+
+get_pkg_dir :: () -> str {
+    p := #file;
+    while p.count > 0 {
+        if p[p.count - 1] == '/' || p[p.count - 1] == '\\' do break;
+        p.count -= 1;
+    }
+    if p.count == 0 do return ".";
+    if p.count > 1 && (p[p.count - 1] == '/' || p[p.count - 1] == '\\') {
+        p.count -= 1;
+    }
+    return p;
+}
+
+run_cmd :: (cmd: str, args: [] str) -> bool {
+    proc := os.Process.spawn(cmd, args);
+    reader := io.Reader.make(&proc);
+    defer io.Reader.free(&reader);
+    out := reader->read_all();
+    res := os.Process.wait(&proc);
+    if out.count > 0 {
+        printf("{}", out);
+    }
+    return res == .Success;
+}
+
+ensure_dir :: (path: str) {
+    if os.Directory.exists(path) do return;
+    // Create parent directory first if needed
+    parent := path;
+    while parent.count > 0 && parent[parent.count - 1] != '/' && parent[parent.count - 1] != '\\' {
+        parent.count -= 1;
+    }
+    if parent.count > 1 {
+        parent.count -= 1;
+        ensure_dir(parent);
+    }
+    os.Directory.create(path);
+}
+
+copy_file :: (src: str, dst: str) -> bool {
+    data := os.get_contents(src);
+    if data.count == 0 do return false;
+    defer delete(&data);
+
+    if file := os.File.open(dst, .Write); file {
+        use f := file->unwrap();
+        use w := io.Writer.make(&f);
+        io.Writer.write_bytes(&w, data);
+        return true;
+    }
+    return false;
+}
+
+wgpu_archive_name :: () -> str {
+    #if runtime.compiler_os == .Linux {
+        #if runtime.arch == .AARCH64 {
+            return "wgpu-linux-aarch64-release.zip";
+        } else {
+            return "wgpu-linux-x86_64-release.zip";
+        }
+    }
+    #if runtime.compiler_os == .MacOS {
+        #if runtime.arch == .AARCH64 {
+            return "wgpu-macos-aarch64-release.zip";
+        } else {
+            return "wgpu-macos-x86_64-release.zip";
+        }
+    }
+    #if runtime.compiler_os == .Windows {
+        return "wgpu-windows-x86_64-msvc-release.zip";
+    }
+    return "wgpu-linux-x86_64-release.zip";
+}
+
+ensure_wgpu_native :: (wgpu_dir: str) -> bool {
+    header := tprintf("{}/include/webgpu/webgpu.h", wgpu_dir);
+    if os.File.exists(header) {
+        return true;
+    }
+
+    archive := wgpu_archive_name();
+    url := tprintf("https://github.com/gfx-rs/wgpu-native/releases/download/{}/{}", WGPU_NATIVE_VERSION, archive);
+    zip_path := tprintf("{}/{}", wgpu_dir, archive);
+
+    printf("[ow_gpu] Downloading wgpu-native {} ({})...\n", WGPU_NATIVE_VERSION, archive);
+    ensure_dir(wgpu_dir);
+
+    if !run_cmd("curl", .["-L", "-f", "-sS", "-o", zip_path, url]) {
+        printf("[ow_gpu] ERROR: Failed to download {}\n", url);
+        return false;
+    }
+
+    #if runtime.compiler_os == .Windows {
+        // tar is built into Windows 10/11 and supports .zip archives natively
+        if !run_cmd("tar", .["-xf", zip_path, "-C", wgpu_dir]) {
+            printf("[ow_gpu] ERROR: Failed to extract {}\n", zip_path);
+            return false;
+        }
+    } else {
+        if !run_cmd("unzip", .["-q", "-o", zip_path, "-d", wgpu_dir]) {
+            printf("[ow_gpu] ERROR: Failed to unzip {}\n", zip_path);
+            return false;
+        }
+    }
+
+    os.remove_file(zip_path);
+    return os.File.exists(header);
+}
+
+main :: (args: [] cstr) {
+    install_global := false;
+    for a in args {
+        s := string.from_cstr(a);
+        if s == "--install" do install_global = true;
+    }
+
+    pkg_dir := get_pkg_dir();
+
+    wgpu_dir := os.env("WGPU_NATIVE_DIR") ?? tprintf("{}/vendor/wgpu-native", pkg_dir);
+    if !ensure_wgpu_native(wgpu_dir) {
+        os.exit(1);
+    }
+
+    #if runtime.compiler_os == .Windows {
+        default_home := os.env("USERPROFILE") ?? "";
+        lib_suffix :: "dll"
+    } else {
+        default_home := os.env("HOME") ?? "";
+        #if runtime.compiler_os == .MacOS {
+            lib_suffix :: "dylib"
+        } else {
+            lib_suffix :: "so"
+        }
+    }
+
+    onyx_path := os.env("ONYX_PATH") ?? tprintf("{}/.onyx", default_home);
+    onyx_inc  := tprintf("{}/include", onyx_path);
+
+    dynamic_link := false;
+    if dyn_env := os.env("OW_GPU_DYNAMIC"); dyn_env {
+        v := dyn_env->unwrap();
+        if v == "1" || v == "true" do dynamic_link = true;
+    }
+
+    src_c   := tprintf("{}/native/ow_gpu.c", pkg_dir);
+    out_lib := tprintf("{}/onyx_ow_gpu.{}", pkg_dir, lib_suffix);
+
+    cc_args: [..] str;
+
+    #if runtime.compiler_os == .Windows {
+        cc := os.env("CC") ?? "cl";
+        use_clang := string.contains(cc, "clang") && !string.contains(cc, "clang-cl");
+
+        if use_clang {
+            Array.push(&cc_args, "-shared");
+            Array.push(&cc_args, "-O2");
+            Array.push(&cc_args, "-std=c11");
+            Array.push(&cc_args, "-Wno-missing-braces");
+            Array.push(&cc_args, "-Wno-unused-parameter");
+            Array.push(&cc_args, "-I"); Array.push(&cc_args, onyx_inc);
+            Array.push(&cc_args, "-I"); Array.push(&cc_args, tprintf("{}/include", wgpu_dir));
+            Array.push(&cc_args, src_c);
+            if dynamic_link {
+                printf("[ow_gpu] Linking dynamically against {}/lib/wgpu_native.dll.lib\n", wgpu_dir);
+                Array.push(&cc_args, tprintf("{}/lib/wgpu_native.dll.lib", wgpu_dir));
+            } else {
+                printf("[ow_gpu] Linking statically against {}/lib/wgpu_native.lib\n", wgpu_dir);
+                Array.push(&cc_args, tprintf("{}/lib/wgpu_native.lib", wgpu_dir));
+                for lib in .[
+                    "-luser32", "-lgdi32", "-lws2_32", "-luserenv", "-lbcrypt",
+                    "-lntdll", "-ladvapi32", "-lole32", "-loleaut32",
+                    "-ld3d12", "-ld3dcompiler", "-ldxgi", "-lopengl32",
+                    "-lpropsys", "-lruntimeobject"
+                ] {
+                    Array.push(&cc_args, lib);
+                }
+            }
+            Array.push(&cc_args, "-o");
+            Array.push(&cc_args, out_lib);
+        } else {
+            // MSVC cl.exe or clang-cl
+            Array.push(&cc_args, "/nologo");
+            Array.push(&cc_args, "/LD");
+            Array.push(&cc_args, "/O2");
+            Array.push(&cc_args, "/std:c11");
+            Array.push(&cc_args, tprintf("/I{}", onyx_inc));
+            Array.push(&cc_args, tprintf("/I{}/include", wgpu_dir));
+            Array.push(&cc_args, src_c);
+            Array.push(&cc_args, tprintf("/Fe:{}", out_lib));
+            Array.push(&cc_args, "/link");
+            if dynamic_link {
+                printf("[ow_gpu] Linking dynamically against {}/lib/wgpu_native.dll.lib\n", wgpu_dir);
+                Array.push(&cc_args, tprintf("{}/lib/wgpu_native.dll.lib", wgpu_dir));
+            } else {
+                printf("[ow_gpu] Linking statically against {}/lib/wgpu_native.lib\n", wgpu_dir);
+                Array.push(&cc_args, tprintf("{}/lib/wgpu_native.lib", wgpu_dir));
+                for lib in .[
+                    "user32.lib", "gdi32.lib", "ws2_32.lib", "userenv.lib", "bcrypt.lib",
+                    "ntdll.lib", "advapi32.lib", "ole32.lib", "oleaut32.lib",
+                    "d3d12.lib", "d3dcompiler.lib", "dxgi.lib", "opengl32.lib",
+                    "propsys.lib", "runtimeobject.lib"
+                ] {
+                    Array.push(&cc_args, lib);
+                }
+            }
+        }
+
+        if !run_cmd(cc, cc_args) {
+            printf("[ow_gpu] ERROR: Native library build failed. On Windows, run from a Visual Studio Developer Command Prompt (or set CC=clang).\n");
+            os.exit(1);
+        }
+
+        if dynamic_link {
+            src_dll := tprintf("{}/lib/wgpu_native.dll", wgpu_dir);
+            dst_dll := tprintf("{}/wgpu_native.dll", pkg_dir);
+            copy_file(src_dll, dst_dll);
+        }
+    } else {
+        #if runtime.compiler_os == .MacOS {
+            default_cc :: "clang"
+        } else {
+            default_cc :: "gcc"
+        }
+
+        cc := os.env("CC") ?? default_cc;
+        Array.push(&cc_args, "-shared");
+        Array.push(&cc_args, "-fPIC");
+        Array.push(&cc_args, "-O2");
+        Array.push(&cc_args, "-Wall");
+        Array.push(&cc_args, "-Wextra");
+        Array.push(&cc_args, "-Wno-missing-braces");
+        Array.push(&cc_args, "-Wno-unused-parameter");
+        Array.push(&cc_args, "-I"); Array.push(&cc_args, onyx_inc);
+        Array.push(&cc_args, "-I"); Array.push(&cc_args, tprintf("{}/include", wgpu_dir));
+        Array.push(&cc_args, src_c);
+
+        if dynamic_link {
+            printf("[ow_gpu] Linking dynamically against {}/lib/libwgpu_native.{}\n", wgpu_dir, lib_suffix);
+            Array.push(&cc_args, tprintf("-L{}/lib", wgpu_dir));
+            Array.push(&cc_args, "-lwgpu_native");
+            #if runtime.compiler_os == .Linux {
+                Array.push(&cc_args, tprintf("-Wl,-rpath,{}/lib", wgpu_dir));
+            }
+        } else {
+            printf("[ow_gpu] Linking statically against {}/lib/libwgpu_native.a\n", wgpu_dir);
+            Array.push(&cc_args, tprintf("{}/lib/libwgpu_native.a", wgpu_dir));
+            #if runtime.compiler_os == .Linux {
+                Array.push(&cc_args, "-Wl,--gc-sections");
+                Array.push(&cc_args, "-lm");
+                Array.push(&cc_args, "-ldl");
+                Array.push(&cc_args, "-lpthread");
+            }
+            #if runtime.compiler_os == .MacOS {
+                Array.push(&cc_args, "-framework"); Array.push(&cc_args, "Metal");
+                Array.push(&cc_args, "-framework"); Array.push(&cc_args, "QuartzCore");
+                Array.push(&cc_args, "-framework"); Array.push(&cc_args, "Foundation");
+                Array.push(&cc_args, "-framework"); Array.push(&cc_args, "CoreGraphics");
+            }
+        }
+
+        Array.push(&cc_args, "-o");
+        Array.push(&cc_args, out_lib);
+
+        if !run_cmd(cc, cc_args) {
+            printf("[ow_gpu] ERROR: Native library build failed.\n");
+            os.exit(1);
+        }
+    }
+
+    printf("[ow_gpu] Built {}\n", out_lib);
+
+    if install_global {
+        dest := tprintf("{}/lib/onyx_ow_gpu.{}", onyx_path, lib_suffix);
+        if copy_file(out_lib, dest) {
+            printf("[ow_gpu] Installed globally to {}\n", dest);
+        } else {
+            printf("[ow_gpu] ERROR: Failed to copy {} -> {}\n", out_lib, dest);
+            os.exit(1);
+        }
+    }
+}

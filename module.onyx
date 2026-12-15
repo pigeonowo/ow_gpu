@@ -1,0 +1,11 @@
+package ow_gpu
+
+use runtime
+
+#if runtime.runtime == .Js {
+    #js #order -10 #file "./js/ow_gpu.js"
+}
+
+#load "./src/types"
+#load "./src/ffi"
+#load "./src/api"

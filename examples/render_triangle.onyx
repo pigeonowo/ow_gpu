@@ -1,0 +1,254 @@
+// Cross-platform WebGPU Triangle Render Example (Native Offscreen & Web Canvas)
+//
+// Native (renders 256x256 triangle to out.ppm):
+//   onyx run examples/render_triangle.onyx
+//
+// Web (renders live triangle into <canvas id="gpu-canvas">):
+//   onyx build -r js -o examples/web/render_triangle.wasm examples/render_triangle.onyx
+
+#load "../module"
+
+#if runtime.runtime == .Onyx {
+    #library_path "."
+}
+
+use core {*}
+use runtime
+use ow_gpu
+
+TRIANGLE_WGSL :: """
+struct VsOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) color: vec3<f32>,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) idx: u32) -> VsOut {
+    var positions = array<vec2<f32>, 3>(
+        vec2<f32>( 0.0,  0.6),
+        vec2<f32>(-0.6, -0.6),
+        vec2<f32>( 0.6, -0.6),
+    );
+    var colors = array<vec3<f32>, 3>(
+        vec3<f32>(1.0, 0.2, 0.3),
+        vec3<f32>(0.2, 1.0, 0.3),
+        vec3<f32>(0.2, 0.4, 1.0),
+    );
+    var out: VsOut;
+    out.pos = vec4<f32>(positions[idx], 0.0, 1.0);
+    out.color = colors[idx];
+    return out;
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(in.color, 1.0);
+}
+"""
+
+WIDTH  :: 256
+HEIGHT :: 256
+BYTES_PER_ROW :: WIDTH * 4 // 1024 (already a multiple of 256)
+
+RenderState :: struct {
+    instance: ow_gpu.Instance;
+    surface:  ow_gpu.Surface;
+    adapter:  ow_gpu.Adapter;
+    device:   ow_gpu.Device;
+    queue:    ow_gpu.Queue;
+    pipeline: ow_gpu.RenderPipeline;
+    readback: ow_gpu.Buffer;
+    format:   ow_gpu.TextureFormat;
+}
+
+g_render: RenderState
+
+render_frame :: (userdata: rawptr) {
+    tex := ow_gpu.surface_get_current_texture(g_render.surface);
+    if cast(u32) tex == 0 do return;
+    view := ow_gpu.texture_create_view(tex);
+
+    enc := ow_gpu.create_command_encoder(g_render.device, "frame_enc");
+    pass := ow_gpu.command_encoder_begin_render_pass(enc, .{
+        color_attachments = .[
+            .{
+                view        = view,
+                load_op     = .Clear,
+                store_op    = .Store,
+                clear_value = .{ 0.08, 0.10, 0.14, 1.0 },
+            },
+        ],
+    }, "triangle_pass");
+
+    ow_gpu.render_pass_set_pipeline(pass, g_render.pipeline);
+    ow_gpu.render_pass_draw(pass, 3);
+    ow_gpu.render_pass_end(pass);
+    ow_gpu.release_render_pass(pass);
+
+    cmd := ow_gpu.command_encoder_finish(enc);
+    ow_gpu.release_command_encoder(enc);
+    ow_gpu.queue_submit(g_render.queue, .[cmd]);
+    ow_gpu.release_command_buffer(cmd);
+    ow_gpu.surface_present(g_render.surface);
+    ow_gpu.release_texture_view(view);
+    ow_gpu.release_texture(tex);
+
+    ow_gpu.request_animation_frame(render_frame);
+}
+
+on_offscreen_mapped :: (status: ow_gpu.Status, userdata: rawptr) {
+    if status != .Success {
+        printf("[render_triangle] ERROR: Failed to map readback buffer\n");
+        return;
+    }
+
+    total_bytes := WIDTH * HEIGHT * 4;
+    pixels := make([] u8, total_bytes);
+    defer delete(&pixels);
+
+    ok := ow_gpu.buffer_read_mapped(g_render.readback, 0, pixels);
+    ow_gpu.buffer_unmap(g_render.readback);
+    if !ok {
+        printf("[render_triangle] ERROR: buffer_read_mapped failed\n");
+        return;
+    }
+
+    // Inspect center pixel (should be inside the RGB triangle)
+    center_off := ((HEIGHT / 2) * WIDTH + (WIDTH / 2)) * 4;
+    printf("[render_triangle] Center pixel RGBA = ({}, {}, {}, {})\n",
+        cast(u32) pixels[center_off + 0], cast(u32) pixels[center_off + 1],
+        cast(u32) pixels[center_off + 2], cast(u32) pixels[center_off + 3]);
+
+    #if runtime.runtime == .Onyx {
+        // Save as PPM image (out.ppm)
+        if file := os.File.open("out.ppm", .Write); file {
+            use f := file->unwrap();
+            use w := io.Writer.make(&f);
+            io.Writer.write_format(&w, "P6\n{} {}\n255\n", WIDTH, HEIGHT);
+            rgb_row: [WIDTH * 3] u8;
+            for y in 0 .. HEIGHT {
+                for x in 0 .. WIDTH {
+                    src := (y * WIDTH + x) * 4;
+                    dst := x * 3;
+                    rgb_row[dst + 0] = pixels[src + 0];
+                    rgb_row[dst + 1] = pixels[src + 1];
+                    rgb_row[dst + 2] = pixels[src + 2];
+                }
+                io.Writer.write_bytes(&w, rgb_row[0 .. WIDTH * 3]);
+            }
+            printf("[render_triangle] Wrote 256x256 triangle image to out.ppm!\n");
+        }
+    }
+}
+
+on_device :: (status: ow_gpu.Status, device: ow_gpu.Device, userdata: rawptr) {
+    if status != .Success || cast(u32) device == 0 {
+        printf("[render_triangle] ERROR: request_device failed\n");
+        return;
+    }
+
+    g_render.device = device;
+    g_render.queue  = ow_gpu.device_get_queue(device);
+
+    if ow_gpu.is_web() {
+        g_render.format = ow_gpu.surface_get_preferred_format(g_render.surface, g_render.adapter);
+        ow_gpu.surface_configure(g_render.surface, .{
+            device = device,
+            format = g_render.format,
+            usage  = .RenderAttachment,
+            width  = 640,
+            height = 480,
+        });
+    } else {
+        g_render.format = .RGBA8Unorm;
+    }
+
+    shader := ow_gpu.create_shader_module_wgsl(device, TRIANGLE_WGSL, "triangle_shader");
+    g_render.pipeline = ow_gpu.create_render_pipeline(device, .{
+        label           = "triangle_pipeline",
+        vertex_module   = shader,
+        vertex_entry    = "vs_main",
+        fragment_module = shader,
+        fragment_entry  = "fs_main",
+        color_targets   = .[ .{ format = g_render.format } ],
+    });
+    ow_gpu.release_shader_module(shader);
+
+    if ow_gpu.is_web() {
+        printf("[render_triangle] Starting WebGPU render loop on #gpu-canvas\n");
+        ow_gpu.request_animation_frame(render_frame);
+        return;
+    }
+
+    // Native offscreen render & readback
+    tex := ow_gpu.create_texture(device, .{
+        label  = "offscreen_color",
+        width  = WIDTH,
+        height = HEIGHT,
+        format = g_render.format,
+        usage  = ow_gpu.TextureUsage.RenderAttachment | .CopySrc,
+    });
+    view := ow_gpu.texture_create_view(tex);
+
+    buf_size := cast(u64) (BYTES_PER_ROW * HEIGHT);
+    g_render.readback = ow_gpu.create_buffer(device, .{
+        label = "pixel_readback",
+        size  = buf_size,
+        usage = ow_gpu.BufferUsage.CopyDst | .MapRead,
+    });
+
+    enc := ow_gpu.create_command_encoder(device, "offscreen_enc");
+    pass := ow_gpu.command_encoder_begin_render_pass(enc, .{
+        color_attachments = .[
+            .{
+                view        = view,
+                load_op     = .Clear,
+                store_op    = .Store,
+                clear_value = .{ 0.08, 0.10, 0.14, 1.0 },
+            },
+        ],
+    }, "offscreen_pass");
+    ow_gpu.render_pass_set_pipeline(pass, g_render.pipeline);
+    ow_gpu.render_pass_draw(pass, 3);
+    ow_gpu.render_pass_end(pass);
+    ow_gpu.release_render_pass(pass);
+
+    ow_gpu.command_encoder_copy_texture_to_buffer(enc, tex, g_render.readback, WIDTH, HEIGHT, BYTES_PER_ROW);
+    cmd := ow_gpu.command_encoder_finish(enc);
+    ow_gpu.release_command_encoder(enc);
+
+    ow_gpu.queue_submit(g_render.queue, .[cmd]);
+    ow_gpu.release_command_buffer(cmd);
+
+    ow_gpu.buffer_map_async(g_render.readback, .Read, 0, buf_size, on_offscreen_mapped);
+    ow_gpu.device_poll(device, true);
+
+    ow_gpu.release_texture_view(view);
+    ow_gpu.release_texture(tex);
+}
+
+on_adapter :: (status: ow_gpu.Status, adapter: ow_gpu.Adapter, userdata: rawptr) {
+    if status != .Success || cast(u32) adapter == 0 {
+        printf("[render_triangle] ERROR: request_adapter failed\n");
+        return;
+    }
+    g_render.adapter = adapter;
+    ow_gpu.request_device(adapter, on_device, label="ow_gpu_render_device");
+}
+
+main :: () {
+    g_render.instance = ow_gpu.create_instance();
+    if cast(u32) g_render.instance == 0 {
+        printf("[render_triangle] ERROR: create_instance failed\n");
+        return;
+    }
+
+    if ow_gpu.is_web() {
+        g_render.surface = ow_gpu.create_surface_from_canvas(g_render.instance, "#gpu-canvas");
+    }
+
+    ow_gpu.request_adapter(g_render.instance, .{
+        compatible_surface = g_render.surface,
+        power_preference   = .HighPerformance,
+    }, on_adapter);
+}

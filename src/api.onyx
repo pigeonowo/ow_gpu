@@ -1,0 +1,737 @@
+package ow_gpu
+
+use core {Array, memory}
+use runtime
+
+// ============================================================================
+// Async Callback Trampoline (portable across Native & Web)
+// ============================================================================
+
+AdapterCallback   :: #type (status: Status, adapter: Adapter, userdata: rawptr) -> void
+DeviceCallback    :: #type (status: Status, device: Device, userdata: rawptr) -> void
+BufferMapCallback :: #type (status: Status, userdata: rawptr) -> void
+FrameCallback     :: #type (userdata: rawptr) -> void
+
+#local CallbackKind :: enum (u32) {
+    None      :: 0;
+    Adapter   :: 1;
+    Device    :: 2;
+    BufferMap :: 3;
+    Frame     :: 4;
+}
+
+#local CallbackSlot :: struct {
+    kind: CallbackKind = .None;
+    adapter_cb: AdapterCallback = null_proc;
+    device_cb: DeviceCallback = null_proc;
+    map_cb: BufferMapCallback = null_proc;
+    frame_cb: FrameCallback = null_proc;
+    userdata: rawptr = null;
+}
+
+#local _callbacks: [..] CallbackSlot
+
+#local alloc_callback_slot :: (slot: CallbackSlot) -> u32 {
+    for i in 0 .. _callbacks.count {
+        if _callbacks[i].kind == .None {
+            _callbacks[i] = slot;
+            return cast(u32) (i + 1);
+        }
+    }
+    Array.push(&_callbacks, slot);
+    return cast(u32) _callbacks.count;
+}
+
+#local __ow_gpu_dispatch_callback :: (cb_id: u32, status_raw: u32, value: u32) {
+    if cb_id == 0 || cast(i32) cb_id > _callbacks.count do return;
+
+    idx := cast(i32) (cb_id - 1);
+    slot := _callbacks[idx];
+    _callbacks[idx] = .{};
+
+    status := cast(Status) status_raw;
+    switch slot.kind {
+        case .Adapter {
+            if slot.adapter_cb != null_proc {
+                slot.adapter_cb(status, cast(Adapter) value, slot.userdata);
+            }
+        }
+        case .Device {
+            if slot.device_cb != null_proc {
+                slot.device_cb(status, cast(Device) value, slot.userdata);
+            }
+        }
+        case .BufferMap {
+            if slot.map_cb != null_proc {
+                slot.map_cb(status, slot.userdata);
+            }
+        }
+        case .Frame {
+            if slot.frame_cb != null_proc {
+                slot.frame_cb(slot.userdata);
+            }
+        }
+        case _ {}
+    }
+}
+
+#export "__ow_gpu_dispatch_callback" __ow_gpu_dispatch_callback
+
+// ============================================================================
+// Platform Query
+// ============================================================================
+
+is_web :: () -> bool {
+    #if runtime.runtime == .Js {
+        return true;
+    } else {
+        return false;
+    }
+}
+
+// ============================================================================
+// Instance & Event Processing
+// ============================================================================
+
+create_instance :: () -> Instance {
+    return cast(Instance) __create_instance();
+}
+
+release_instance :: (inst: Instance) {
+    __release_instance(cast(u32) inst);
+}
+
+instance_process_events :: (inst: Instance) {
+    __instance_process_events(cast(u32) inst);
+}
+
+// ============================================================================
+// Surfaces (Web Canvas & Native Window Handles)
+// ============================================================================
+
+create_surface_from_canvas :: (inst: Instance, selector: str) -> Surface {
+    return cast(Surface) __create_surface_from_canvas(cast(u32) inst, selector);
+}
+
+create_surface_from_xlib :: (inst: Instance, display: u64, window: u64) -> Surface {
+    return cast(Surface) __create_surface_from_xlib(cast(u32) inst, display, window);
+}
+
+create_surface_from_wayland :: (inst: Instance, display: u64, surface: u64) -> Surface {
+    return cast(Surface) __create_surface_from_wayland(cast(u32) inst, display, surface);
+}
+
+create_surface_from_metal_layer :: (inst: Instance, layer: u64) -> Surface {
+    return cast(Surface) __create_surface_from_metal_layer(cast(u32) inst, layer);
+}
+
+create_surface_from_windows_hwnd :: (inst: Instance, hinstance: u64, hwnd: u64) -> Surface {
+    return cast(Surface) __create_surface_from_windows_hwnd(cast(u32) inst, hinstance, hwnd);
+}
+
+// Creates a native WebGPU Surface directly from a GLFWwindow* handle (e.g. cast(u64) window from official onyx-lang/pkg-glfw3).
+// Resolves GLFW native symbols dynamically at runtime so onyx_ow_gpu.so has no link-time GLFW dependency.
+create_surface_from_glfw_window :: (inst: Instance, glfw_window: u64) -> Surface {
+    return cast(Surface) __create_surface_from_glfw_window(cast(u32) inst, glfw_window);
+}
+
+surface_configure :: (surface: Surface, cfg: SurfaceConfiguration) {
+    __surface_configure(
+        cast(u32) surface,
+        cast(u32) cfg.device,
+        cast(u32) cfg.format,
+        cast(u32) cfg.usage,
+        cfg.width,
+        cfg.height,
+        cast(u32) cfg.present_mode,
+        cast(u32) cfg.alpha_mode
+    );
+}
+
+surface_get_preferred_format :: (surface: Surface, adapter: Adapter) -> TextureFormat {
+    return cast(TextureFormat) __surface_get_preferred_format(cast(u32) surface, cast(u32) adapter);
+}
+
+surface_get_current_texture :: (surface: Surface) -> Texture {
+    return cast(Texture) __surface_get_current_texture(cast(u32) surface);
+}
+
+surface_present :: (surface: Surface) {
+    __surface_present(cast(u32) surface);
+}
+
+release_surface :: (surface: Surface) {
+    __release_surface(cast(u32) surface);
+}
+
+// ============================================================================
+// Adapter, Device & Queue
+// ============================================================================
+
+request_adapter :: (inst: Instance, opts: RequestAdapterOptions, cb: AdapterCallback, userdata: rawptr = null) {
+    cb_id := alloc_callback_slot(.{
+        kind = .Adapter,
+        adapter_cb = cb,
+        userdata = userdata,
+    });
+    __request_adapter(
+        cast(u32) inst,
+        cast(u32) opts.compatible_surface,
+        cast(u32) opts.power_preference,
+        1 if opts.force_fallback_adapter else 0,
+        cb_id
+    );
+}
+
+release_adapter :: (adapter: Adapter) {
+    __release_adapter(cast(u32) adapter);
+}
+
+request_device :: (adapter: Adapter, cb: DeviceCallback, userdata: rawptr = null, label := "") {
+    cb_id := alloc_callback_slot(.{
+        kind = .Device,
+        device_cb = cb,
+        userdata = userdata,
+    });
+    __request_device(cast(u32) adapter, label, cb_id);
+}
+
+device_get_queue :: (device: Device) -> Queue {
+    return cast(Queue) __device_get_queue(cast(u32) device);
+}
+
+// On native, polls the device (optionally blocking until GPU work completes).
+// On web, this is a no-op because the browser event loop drives async completions.
+device_poll :: (device: Device, wait := true) -> bool {
+    return __device_poll(cast(u32) device, 1 if wait else 0) != 0;
+}
+
+release_device :: (device: Device) {
+    __release_device(cast(u32) device);
+}
+
+release_queue :: (queue: Queue) {
+    __release_queue(cast(u32) queue);
+}
+
+// ============================================================================
+// Shaders
+// ============================================================================
+
+create_shader_module_wgsl :: (device: Device, code: str, label := "") -> ShaderModule {
+    return cast(ShaderModule) __create_shader_module_wgsl(cast(u32) device, label, code);
+}
+
+release_shader_module :: (shader: ShaderModule) {
+    __release_shader_module(cast(u32) shader);
+}
+
+// ============================================================================
+// Buffers
+// ============================================================================
+
+create_buffer :: (device: Device, desc: BufferDescriptor) -> Buffer {
+    return cast(Buffer) __create_buffer(
+        cast(u32) device,
+        desc.label,
+        desc.size,
+        cast(u32) desc.usage,
+        1 if desc.mapped_at_creation else 0
+    );
+}
+
+buffer_get_size :: (buffer: Buffer) -> u64 {
+    return __buffer_get_size(cast(u32) buffer);
+}
+
+buffer_map_async :: (buffer: Buffer, mode: MapMode, offset: u64, size: u64, cb: BufferMapCallback, userdata: rawptr = null) {
+    cb_id := alloc_callback_slot(.{
+        kind = .BufferMap,
+        map_cb = cb,
+        userdata = userdata,
+    });
+    __buffer_map_async(cast(u32) buffer, cast(u32) mode, offset, size, cb_id);
+}
+
+buffer_read_mapped :: (buffer: Buffer, offset: u64, dst: [] u8) -> bool {
+    return __buffer_read_mapped(cast(u32) buffer, offset, dst) != 0;
+}
+
+buffer_write_mapped :: (buffer: Buffer, offset: u64, src: [] u8) -> bool {
+    return __buffer_write_mapped(cast(u32) buffer, offset, src) != 0;
+}
+
+buffer_unmap :: (buffer: Buffer) {
+    __buffer_unmap(cast(u32) buffer);
+}
+
+buffer_destroy :: (buffer: Buffer) {
+    __buffer_destroy(cast(u32) buffer);
+}
+
+release_buffer :: (buffer: Buffer) {
+    __release_buffer(cast(u32) buffer);
+}
+
+// ============================================================================
+// Textures & Samplers
+// ============================================================================
+
+create_texture :: (device: Device, desc: TextureDescriptor) -> Texture {
+    return cast(Texture) __create_texture(
+        cast(u32) device,
+        desc.label,
+        desc.width,
+        desc.height,
+        desc.depth_or_array_layers,
+        desc.mip_level_count,
+        desc.sample_count,
+        cast(u32) desc.dimension,
+        cast(u32) desc.format,
+        cast(u32) desc.usage
+    );
+}
+
+texture_create_view :: (
+    texture: Texture,
+    format: TextureFormat = .Undefined,
+    dimension: TextureViewDimension = .Undefined,
+    base_mip_level: u32 = 0,
+    mip_level_count: u32 = 0,
+    base_array_layer: u32 = 0,
+    array_layer_count: u32 = 0
+) -> TextureView {
+    return cast(TextureView) __texture_create_view(
+        cast(u32) texture,
+        cast(u32) format,
+        cast(u32) dimension,
+        base_mip_level,
+        mip_level_count,
+        base_array_layer,
+        array_layer_count
+    );
+}
+
+texture_destroy :: (texture: Texture) {
+    __texture_destroy(cast(u32) texture);
+}
+
+release_texture :: (texture: Texture) {
+    __release_texture(cast(u32) texture);
+}
+
+release_texture_view :: (view: TextureView) {
+    __release_texture_view(cast(u32) view);
+}
+
+create_sampler :: (device: Device, desc: SamplerDescriptor = .{}) -> Sampler {
+    return cast(Sampler) __create_sampler(
+        cast(u32) device,
+        cast(u32) desc.address_mode_u,
+        cast(u32) desc.address_mode_v,
+        cast(u32) desc.address_mode_w,
+        cast(u32) desc.mag_filter,
+        cast(u32) desc.min_filter,
+        cast(u32) desc.mipmap_filter,
+        desc.lod_min_clamp,
+        desc.lod_max_clamp,
+        cast(u32) desc.compare,
+        cast(u32) desc.max_anisotropy
+    );
+}
+
+release_sampler :: (sampler: Sampler) {
+    __release_sampler(cast(u32) sampler);
+}
+
+// ============================================================================
+// Bind Groups & Pipeline Layouts
+// ============================================================================
+
+create_bind_group_layout :: (device: Device, entries: [] BindGroupLayoutEntry, label := "") -> BindGroupLayout {
+    raw := make([..] RawBindGroupLayoutEntry, entries.count, context.temp_allocator);
+    for e in entries {
+        Array.push(&raw, .{
+            binding                   = e.binding,
+            visibility                = cast(u32) e.visibility,
+            kind                      = cast(u32) e.kind,
+            buffer_type               = cast(u32) e.buffer_type,
+            buffer_has_dynamic_offset = 1 if e.buffer_has_dynamic_offset else 0,
+            sampler_type              = cast(u32) e.sampler_type,
+            buffer_min_binding_size   = e.buffer_min_binding_size,
+            texture_sample_type       = cast(u32) e.texture_sample_type,
+            texture_view_dimension    = cast(u32) e.texture_view_dimension,
+            texture_multisampled      = 1 if e.texture_multisampled else 0,
+        });
+    }
+    return cast(BindGroupLayout) __create_bind_group_layout(cast(u32) device, label, raw);
+}
+
+release_bind_group_layout :: (layout: BindGroupLayout) {
+    __release_bind_group_layout(cast(u32) layout);
+}
+
+create_bind_group :: (device: Device, layout: BindGroupLayout, entries: [] BindGroupEntry, label := "") -> BindGroup {
+    raw := make([..] RawBindGroupEntry, entries.count, context.temp_allocator);
+    for e in entries {
+        handle: u32 = 0;
+        switch e.kind {
+            case .Buffer      do handle = cast(u32) e.buffer;
+            case .Sampler     do handle = cast(u32) e.sampler;
+            case .TextureView do handle = cast(u32) e.texture_view;
+        }
+        Array.push(&raw, .{
+            binding = e.binding,
+            kind    = cast(u32) e.kind,
+            handle  = handle,
+            offset  = e.offset,
+            size    = e.size,
+        });
+    }
+    return cast(BindGroup) __create_bind_group(cast(u32) device, label, cast(u32) layout, raw);
+}
+
+release_bind_group :: (group: BindGroup) {
+    __release_bind_group(cast(u32) group);
+}
+
+create_pipeline_layout :: (device: Device, bind_group_layouts: [] BindGroupLayout, label := "") -> PipelineLayout {
+    raw := make([..] u32, bind_group_layouts.count, context.temp_allocator);
+    for l in bind_group_layouts {
+        Array.push(&raw, cast(u32) l);
+    }
+    return cast(PipelineLayout) __create_pipeline_layout(cast(u32) device, label, raw);
+}
+
+release_pipeline_layout :: (layout: PipelineLayout) {
+    __release_pipeline_layout(cast(u32) layout);
+}
+
+// ============================================================================
+// Compute & Render Pipelines
+// ============================================================================
+
+create_compute_pipeline :: (device: Device, desc: ComputePipelineDescriptor) -> ComputePipeline {
+    return cast(ComputePipeline) __create_compute_pipeline(
+        cast(u32) device,
+        desc.label,
+        cast(u32) desc.layout,
+        cast(u32) desc.module,
+        desc.entry_point
+    );
+}
+
+compute_pipeline_get_bind_group_layout :: (pipeline: ComputePipeline, group_index: u32) -> BindGroupLayout {
+    return cast(BindGroupLayout) __compute_pipeline_get_bind_group_layout(cast(u32) pipeline, group_index);
+}
+
+release_compute_pipeline :: (pipeline: ComputePipeline) {
+    __release_compute_pipeline(cast(u32) pipeline);
+}
+
+create_render_pipeline :: (device: Device, desc: RenderPipelineDescriptor) -> RenderPipeline {
+    raw_desc := RawRenderPipelineDesc.{
+        layout              = cast(u32) desc.layout,
+        vertex_module       = cast(u32) desc.vertex_module,
+        fragment_module     = cast(u32) desc.fragment_module,
+        topology            = cast(u32) desc.topology,
+        front_face          = cast(u32) desc.front_face,
+        cull_mode           = cast(u32) desc.cull_mode,
+        sample_count        = desc.sample_count,
+        depth_enabled       = 1 if desc.depth_stencil.enabled else 0,
+        depth_format        = cast(u32) desc.depth_stencil.format,
+        depth_write_enabled = 1 if desc.depth_stencil.depth_write_enabled else 0,
+        depth_compare       = cast(u32) desc.depth_stencil.depth_compare,
+    };
+
+    raw_vbs   := make([..] RawVertexBufferLayout, desc.vertex_buffers.count, context.temp_allocator);
+    raw_attrs := make([..] RawVertexAttribute, 8, context.temp_allocator);
+
+    for vb in desc.vertex_buffers {
+        attr_start := cast(u32) raw_attrs.count;
+        for a in vb.attributes {
+            Array.push(&raw_attrs, .{
+                format          = cast(u32) a.format,
+                shader_location = a.shader_location,
+                offset          = a.offset,
+            });
+        }
+        Array.push(&raw_vbs, .{
+            array_stride = vb.array_stride,
+            step_mode    = cast(u32) vb.step_mode,
+            attr_start   = attr_start,
+            attr_count   = cast(u32) vb.attributes.count,
+        });
+    }
+
+    raw_targets := make([..] RawColorTarget, desc.color_targets.count, context.temp_allocator);
+    for t in desc.color_targets {
+        Array.push(&raw_targets, .{
+            format        = cast(u32) t.format,
+            write_mask    = cast(u32) t.write_mask,
+            blend_enabled = 1 if t.blend.enabled else 0,
+            color_op      = cast(u32) t.blend.color.operation,
+            color_src     = cast(u32) t.blend.color.src_factor,
+            color_dst     = cast(u32) t.blend.color.dst_factor,
+            alpha_op      = cast(u32) t.blend.alpha.operation,
+            alpha_src     = cast(u32) t.blend.alpha.src_factor,
+            alpha_dst     = cast(u32) t.blend.alpha.dst_factor,
+        });
+    }
+
+    return cast(RenderPipeline) __create_render_pipeline(
+        cast(u32) device,
+        desc.label,
+        &raw_desc,
+        desc.vertex_entry,
+        desc.fragment_entry,
+        raw_vbs,
+        raw_attrs,
+        raw_targets
+    );
+}
+
+render_pipeline_get_bind_group_layout :: (pipeline: RenderPipeline, group_index: u32) -> BindGroupLayout {
+    return cast(BindGroupLayout) __render_pipeline_get_bind_group_layout(cast(u32) pipeline, group_index);
+}
+
+release_render_pipeline :: (pipeline: RenderPipeline) {
+    __release_render_pipeline(cast(u32) pipeline);
+}
+
+// ============================================================================
+// Queue Operations
+// ============================================================================
+
+queue_write_buffer :: (queue: Queue, buffer: Buffer, buffer_offset: u64, data: [] u8) {
+    __queue_write_buffer(cast(u32) queue, cast(u32) buffer, buffer_offset, data);
+}
+
+queue_write_buffer_typed :: (queue: Queue, buffer: Buffer, buffer_offset: u64, data: [] $T) {
+    bytes: [] u8 = .{ data = cast(&u8) data.data, count = data.count * sizeof T };
+    __queue_write_buffer(cast(u32) queue, cast(u32) buffer, buffer_offset, bytes);
+}
+
+queue_write_texture :: (
+    queue: Queue,
+    texture: Texture,
+    width: u32,
+    height: u32,
+    bytes_per_row: u32,
+    data: [] u8,
+    mip_level: u32 = 0,
+    origin_x: u32 = 0,
+    origin_y: u32 = 0,
+    origin_z: u32 = 0,
+    depth: u32 = 1,
+    rows_per_image: u32 = 0
+) {
+    __queue_write_texture(
+        cast(u32) queue,
+        cast(u32) texture,
+        mip_level,
+        origin_x, origin_y, origin_z,
+        width, height, depth,
+        bytes_per_row,
+        rows_per_image,
+        data
+    );
+}
+
+queue_submit :: (queue: Queue, command_buffers: [] CommandBuffer) {
+    raw := make([..] u32, command_buffers.count, context.temp_allocator);
+    for cb in command_buffers {
+        Array.push(&raw, cast(u32) cb);
+    }
+    __queue_submit(cast(u32) queue, raw);
+}
+
+// ============================================================================
+// Command Encoder & Passes
+// ============================================================================
+
+create_command_encoder :: (device: Device, label := "") -> CommandEncoder {
+    return cast(CommandEncoder) __create_command_encoder(cast(u32) device, label);
+}
+
+command_encoder_copy_buffer_to_buffer :: (encoder: CommandEncoder, src: Buffer, src_offset: u64, dst: Buffer, dst_offset: u64, size: u64) {
+    __command_encoder_copy_buffer_to_buffer(cast(u32) encoder, cast(u32) src, src_offset, cast(u32) dst, dst_offset, size);
+}
+
+command_encoder_copy_texture_to_buffer :: (
+    encoder: CommandEncoder,
+    texture: Texture,
+    buffer: Buffer,
+    width: u32,
+    height: u32,
+    bytes_per_row: u32,
+    mip_level: u32 = 0,
+    origin_x: u32 = 0,
+    origin_y: u32 = 0,
+    origin_z: u32 = 0,
+    buffer_offset: u64 = 0,
+    rows_per_image: u32 = 0,
+    depth: u32 = 1
+) {
+    __command_encoder_copy_texture_to_buffer(
+        cast(u32) encoder,
+        cast(u32) texture,
+        mip_level,
+        origin_x, origin_y, origin_z,
+        cast(u32) buffer,
+        buffer_offset,
+        bytes_per_row,
+        rows_per_image,
+        width, height, depth
+    );
+}
+
+command_encoder_copy_buffer_to_texture :: (
+    encoder: CommandEncoder,
+    buffer: Buffer,
+    texture: Texture,
+    width: u32,
+    height: u32,
+    bytes_per_row: u32,
+    buffer_offset: u64 = 0,
+    rows_per_image: u32 = 0,
+    mip_level: u32 = 0,
+    origin_x: u32 = 0,
+    origin_y: u32 = 0,
+    origin_z: u32 = 0,
+    depth: u32 = 1
+) {
+    __command_encoder_copy_buffer_to_texture(
+        cast(u32) encoder,
+        cast(u32) buffer,
+        buffer_offset,
+        bytes_per_row,
+        rows_per_image,
+        cast(u32) texture,
+        mip_level,
+        origin_x, origin_y, origin_z,
+        width, height, depth
+    );
+}
+
+command_encoder_begin_compute_pass :: (encoder: CommandEncoder, label := "") -> ComputePassEncoder {
+    return cast(ComputePassEncoder) __command_encoder_begin_compute_pass(cast(u32) encoder, label);
+}
+
+command_encoder_begin_render_pass :: (encoder: CommandEncoder, desc: RenderPassDescriptor, label := "") -> RenderPassEncoder {
+    raw_colors := make([..] RawRenderPassColorAttachment, desc.color_attachments.count, context.temp_allocator);
+    for c in desc.color_attachments {
+        Array.push(&raw_colors, .{
+            view           = cast(u32) c.view,
+            resolve_target = cast(u32) c.resolve_target,
+            load_op        = cast(u32) c.load_op,
+            store_op       = cast(u32) c.store_op,
+            clear_r        = c.clear_value.r,
+            clear_g        = c.clear_value.g,
+            clear_b        = c.clear_value.b,
+            clear_a        = c.clear_value.a,
+        });
+    }
+    raw_depth := RawRenderPassDepthStencil.{
+        enabled           = 1 if desc.depth_stencil.enabled else 0,
+        view              = cast(u32) desc.depth_stencil.view,
+        depth_load_op     = cast(u32) desc.depth_stencil.depth_load_op,
+        depth_store_op    = cast(u32) desc.depth_stencil.depth_store_op,
+        depth_clear_value = desc.depth_stencil.depth_clear_value,
+        depth_read_only   = 1 if desc.depth_stencil.depth_read_only else 0,
+    };
+    return cast(RenderPassEncoder) __command_encoder_begin_render_pass(cast(u32) encoder, label, raw_colors, &raw_depth);
+}
+
+command_encoder_finish :: (encoder: CommandEncoder, label := "") -> CommandBuffer {
+    return cast(CommandBuffer) __command_encoder_finish(cast(u32) encoder, label);
+}
+
+release_command_encoder :: (encoder: CommandEncoder) {
+    __release_command_encoder(cast(u32) encoder);
+}
+
+release_command_buffer :: (cmd_buf: CommandBuffer) {
+    __release_command_buffer(cast(u32) cmd_buf);
+}
+
+// ============================================================================
+// Compute Pass Encoder
+// ============================================================================
+
+compute_pass_set_pipeline :: (pass: ComputePassEncoder, pipeline: ComputePipeline) {
+    __compute_pass_set_pipeline(cast(u32) pass, cast(u32) pipeline);
+}
+
+compute_pass_set_bind_group :: (pass: ComputePassEncoder, index: u32, group: BindGroup, dynamic_offsets: [] u32 = .[]) {
+    __compute_pass_set_bind_group(cast(u32) pass, index, cast(u32) group, dynamic_offsets);
+}
+
+compute_pass_dispatch_workgroups :: (pass: ComputePassEncoder, x: u32, y: u32 = 1, z: u32 = 1) {
+    __compute_pass_dispatch_workgroups(cast(u32) pass, x, y, z);
+}
+
+compute_pass_end :: (pass: ComputePassEncoder) {
+    __compute_pass_end(cast(u32) pass);
+}
+
+release_compute_pass :: (pass: ComputePassEncoder) {
+    __release_compute_pass(cast(u32) pass);
+}
+
+// ============================================================================
+// Render Pass Encoder
+// ============================================================================
+
+render_pass_set_pipeline :: (pass: RenderPassEncoder, pipeline: RenderPipeline) {
+    __render_pass_set_pipeline(cast(u32) pass, cast(u32) pipeline);
+}
+
+render_pass_set_bind_group :: (pass: RenderPassEncoder, index: u32, group: BindGroup, dynamic_offsets: [] u32 = .[]) {
+    __render_pass_set_bind_group(cast(u32) pass, index, cast(u32) group, dynamic_offsets);
+}
+
+render_pass_set_vertex_buffer :: (pass: RenderPassEncoder, slot: u32, buffer: Buffer, offset: u64 = 0, size: u64 = WHOLE_SIZE) {
+    __render_pass_set_vertex_buffer(cast(u32) pass, slot, cast(u32) buffer, offset, size);
+}
+
+render_pass_set_index_buffer :: (pass: RenderPassEncoder, buffer: Buffer, format: IndexFormat, offset: u64 = 0, size: u64 = WHOLE_SIZE) {
+    __render_pass_set_index_buffer(cast(u32) pass, cast(u32) buffer, cast(u32) format, offset, size);
+}
+
+render_pass_set_viewport :: (pass: RenderPassEncoder, x: f32, y: f32, width: f32, height: f32, min_depth: f32 = 0.0f, max_depth: f32 = 1.0f) {
+    __render_pass_set_viewport(cast(u32) pass, x, y, width, height, min_depth, max_depth);
+}
+
+render_pass_set_scissor_rect :: (pass: RenderPassEncoder, x: u32, y: u32, width: u32, height: u32) {
+    __render_pass_set_scissor_rect(cast(u32) pass, x, y, width, height);
+}
+
+render_pass_draw :: (pass: RenderPassEncoder, vertex_count: u32, instance_count: u32 = 1, first_vertex: u32 = 0, first_instance: u32 = 0) {
+    __render_pass_draw(cast(u32) pass, vertex_count, instance_count, first_vertex, first_instance);
+}
+
+render_pass_draw_indexed :: (pass: RenderPassEncoder, index_count: u32, instance_count: u32 = 1, first_index: u32 = 0, base_vertex: i32 = 0, first_instance: u32 = 0) {
+    __render_pass_draw_indexed(cast(u32) pass, index_count, instance_count, first_index, base_vertex, first_instance);
+}
+
+render_pass_end :: (pass: RenderPassEncoder) {
+    __render_pass_end(cast(u32) pass);
+}
+
+release_render_pass :: (pass: RenderPassEncoder) {
+    __release_render_pass(cast(u32) pass);
+}
+
+// ============================================================================
+// Frame Loop Helper (Web requestAnimationFrame / Native immediate callback)
+// ============================================================================
+
+request_animation_frame :: (cb: FrameCallback, userdata: rawptr = null) {
+    cb_id := alloc_callback_slot(.{
+        kind = .Frame,
+        frame_cb = cb,
+        userdata = userdata,
+    });
+    __request_animation_frame(cb_id);
+}

@@ -1,0 +1,164 @@
+// Cross-platform WebGPU Compute Example (Native & Web)
+//
+// Native:
+//   onyx run examples/compute_add.onyx
+//
+// Web:
+//   onyx build -r js -o examples/web/compute_add.wasm examples/compute_add.onyx
+
+#load "../module"
+
+#if runtime.runtime == .Onyx {
+    #library_path "."
+}
+
+use core {*}
+use runtime
+use ow_gpu
+
+SHADER_WGSL :: """
+@group(0) @binding(0)
+var<storage, read_write> data: array<f32>;
+
+@compute @workgroup_size(64)
+fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    if (i < arrayLength(&data)) {
+        data[i] = data[i] * 2.0 + 1.0;
+    }
+}
+"""
+
+AppState :: struct {
+    instance: ow_gpu.Instance;
+    adapter:  ow_gpu.Adapter;
+    device:   ow_gpu.Device;
+    queue:    ow_gpu.Queue;
+    readback: ow_gpu.Buffer;
+    count:    u32;
+}
+
+g_state: AppState
+
+on_mapped :: (status: ow_gpu.Status, userdata: rawptr) {
+    if status != .Success {
+        printf("[compute_add] ERROR: buffer map failed\n");
+        return;
+    }
+
+    out_vals: [16] f32;
+    dst_bytes: [] u8 = .{ data = cast(&u8) &out_vals[0], count = 16 * sizeof f32 };
+    ok := ow_gpu.buffer_read_mapped(g_state.readback, 0, dst_bytes);
+    ow_gpu.buffer_unmap(g_state.readback);
+
+    if !ok {
+        printf("[compute_add] ERROR: buffer_read_mapped failed\n");
+        return;
+    }
+
+    printf("[compute_add] GPU compute results (expected x*2 + 1):\n");
+    all_ok := true;
+    for i in 0 .. 16 {
+        expected := cast(f32) i * 2.0f + 1.0f;
+        if out_vals[i] != expected do all_ok = false;
+        printf("  [{}] = {} (expected {})\n", i, out_vals[i], expected);
+    }
+
+    if all_ok {
+        printf("[compute_add] PASS: All 16 elements computed accurately on GPU!\n");
+    } else {
+        printf("[compute_add] FAIL: Result mismatch!\n");
+    }
+}
+
+on_device :: (status: ow_gpu.Status, device: ow_gpu.Device, userdata: rawptr) {
+    if status != .Success || cast(u32) device == 0 {
+        printf("[compute_add] ERROR: request_device failed\n");
+        return;
+    }
+
+    g_state.device = device;
+    g_state.queue  = ow_gpu.device_get_queue(device);
+    g_state.count  = 16;
+
+    byte_size := cast(u64) (g_state.count * sizeof f32);
+
+    input_vals: [16] f32;
+    for i in 0 .. 16 {
+        input_vals[i] = cast(f32) i;
+    }
+
+    storage_buf := ow_gpu.create_buffer(device, .{
+        label = "storage_buf",
+        size  = byte_size,
+        usage = ow_gpu.BufferUsage.Storage | .CopySrc | .CopyDst,
+    });
+    g_state.readback = ow_gpu.create_buffer(device, .{
+        label = "readback_buf",
+        size  = byte_size,
+        usage = ow_gpu.BufferUsage.MapRead | .CopyDst,
+    });
+
+    ow_gpu.queue_write_buffer_typed(g_state.queue, storage_buf, 0, input_vals[0 .. 16]);
+
+    shader := ow_gpu.create_shader_module_wgsl(device, SHADER_WGSL, "compute_add");
+    pipeline := ow_gpu.create_compute_pipeline(device, .{
+        label       = "compute_add_pipe",
+        module      = shader,
+        entry_point = "cs_main",
+    });
+
+    bgl := ow_gpu.compute_pipeline_get_bind_group_layout(pipeline, 0);
+    bg := ow_gpu.create_bind_group(device, bgl, .[
+        .{ binding = 0, kind = .Buffer, buffer = storage_buf, offset = 0, size = byte_size },
+    ], "compute_add_bg");
+
+    enc := ow_gpu.create_command_encoder(device, "compute_enc");
+    pass := ow_gpu.command_encoder_begin_compute_pass(enc, "compute_pass");
+    ow_gpu.compute_pass_set_pipeline(pass, pipeline);
+    ow_gpu.compute_pass_set_bind_group(pass, 0, bg);
+    ow_gpu.compute_pass_dispatch_workgroups(pass, 1, 1, 1);
+    ow_gpu.compute_pass_end(pass);
+    ow_gpu.release_compute_pass(pass);
+
+    ow_gpu.command_encoder_copy_buffer_to_buffer(enc, storage_buf, 0, g_state.readback, 0, byte_size);
+    cmd := ow_gpu.command_encoder_finish(enc, "compute_cmd");
+    ow_gpu.release_command_encoder(enc);
+
+    ow_gpu.queue_submit(g_state.queue, .[cmd]);
+    ow_gpu.release_command_buffer(cmd);
+
+    ow_gpu.buffer_map_async(g_state.readback, .Read, 0, byte_size, on_mapped);
+
+    // On native, poll until GPU work and buffer mapping complete.
+    // On web, this is a no-op and the browser event loop invokes on_mapped.
+    ow_gpu.device_poll(device, true);
+
+    ow_gpu.release_bind_group(bg);
+    ow_gpu.release_bind_group_layout(bgl);
+    ow_gpu.release_compute_pipeline(pipeline);
+    ow_gpu.release_shader_module(shader);
+    ow_gpu.release_buffer(storage_buf);
+}
+
+on_adapter :: (status: ow_gpu.Status, adapter: ow_gpu.Adapter, userdata: rawptr) {
+    if status != .Success || cast(u32) adapter == 0 {
+        printf("[compute_add] ERROR: request_adapter failed\n");
+        return;
+    }
+    g_state.adapter = adapter;
+    ow_gpu.request_device(adapter, on_device, label="ow_gpu_compute_device");
+}
+
+main :: () {
+    printf("[compute_add] Initializing WebGPU (web={})...\n", ow_gpu.is_web());
+    g_state.instance = ow_gpu.create_instance();
+    if cast(u32) g_state.instance == 0 {
+        printf("[compute_add] ERROR: create_instance failed\n");
+        return;
+    }
+
+    ow_gpu.request_adapter(g_state.instance, .{
+        power_preference = .HighPerformance,
+    }, on_adapter);
+}
