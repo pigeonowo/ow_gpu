@@ -160,15 +160,15 @@ main :: () {
             configure_surface(cur_w, cur_h);
         }
 
-        use tex := ow_gpu.surface_get_current_texture(g_app.surface);
+        use tex := g_app.surface->get_current_texture();
         if cast(u32) tex == 0 {
             configure_surface(cur_w, cur_h);
             continue;
         }
-        use view := ow_gpu.texture_create_view(tex);
-        use enc  := ow_gpu.create_command_encoder(g_app.device);
+        use view := tex->create_view();
+        use enc  := g_app.device->create_command_encoder();
         {
-            use pass := ow_gpu.command_encoder_begin_render_pass(enc, .{
+            use pass := enc->begin_render_pass(.{
                 color_attachments = .[
                     .{
                         view        = view,
@@ -178,14 +178,14 @@ main :: () {
                     },
                 ],
             });
-            ow_gpu.render_pass_set_pipeline(pass, g_app.pipeline);
-            ow_gpu.render_pass_draw(pass, 3);
-            ow_gpu.render_pass_end(pass);
+            pass->set_pipeline(g_app.pipeline);
+            pass->draw(3);
+            pass->end();
         }
 
-        use cmd := ow_gpu.command_encoder_finish(enc);
-        ow_gpu.queue_submit(g_app.queue, .[cmd]);
-        ow_gpu.surface_present(g_app.surface);
+        use cmd := enc->finish();
+        g_app.queue->submit(.[cmd]);
+        g_app.surface->present();
 
         // Reset per-frame scratch allocations
         alloc.clear_temp_allocator();

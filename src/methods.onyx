@@ -1,0 +1,139 @@
+package ow_gpu
+
+// ============================================================================
+// Convenience Method Injections (`obj->method(...)` -> existing free functions)
+// ============================================================================
+
+#inject Instance {
+    process_events                   :: instance_process_events
+    create_surface_from_canvas       :: create_surface_from_canvas
+    create_surface_from_xlib         :: create_surface_from_xlib
+    create_surface_from_wayland      :: create_surface_from_wayland
+    create_surface_from_metal_layer  :: create_surface_from_metal_layer
+    create_surface_from_windows_hwnd :: create_surface_from_windows_hwnd
+    create_surface_from_glfw_window  :: create_surface_from_glfw_window
+    request_adapter                  :: request_adapter
+    release                          :: release_instance
+}
+
+#inject Surface {
+    configure            :: surface_configure
+    get_preferred_format :: surface_get_preferred_format
+    get_current_texture  :: surface_get_current_texture
+    present              :: surface_present
+    release              :: release_surface
+}
+
+#inject Adapter {
+    request_device :: request_device
+    release        :: release_adapter
+}
+
+#inject Device {
+    get_queue                 :: device_get_queue
+    poll                      :: device_poll
+    create_shader_module_wgsl :: create_shader_module_wgsl
+    create_buffer             :: create_buffer
+    create_texture            :: create_texture
+    create_sampler            :: create_sampler
+    create_bind_group_layout  :: create_bind_group_layout
+    create_bind_group         :: create_bind_group
+    create_pipeline_layout    :: create_pipeline_layout
+    create_compute_pipeline   :: create_compute_pipeline
+    create_render_pipeline    :: create_render_pipeline
+    create_command_encoder    :: create_command_encoder
+    release                   :: release_device
+}
+
+#inject Queue {
+    write_buffer       :: queue_write_buffer
+    write_buffer_typed :: queue_write_buffer_typed
+    write_texture      :: queue_write_texture
+    submit             :: queue_submit
+    release            :: release_queue
+}
+
+#inject ShaderModule {
+    release :: release_shader_module
+}
+
+#inject Buffer {
+    get_size     :: buffer_get_size
+    map_async    :: buffer_map_async
+    read_mapped  :: buffer_read_mapped
+    write_mapped :: buffer_write_mapped
+    unmap        :: buffer_unmap
+    destroy      :: buffer_destroy
+    release      :: release_buffer
+}
+
+#inject Texture {
+    create_view :: texture_create_view
+    destroy     :: texture_destroy
+    release     :: release_texture
+}
+
+#inject TextureView {
+    release :: release_texture_view
+}
+
+#inject Sampler {
+    release :: release_sampler
+}
+
+#inject BindGroupLayout {
+    release :: release_bind_group_layout
+}
+
+#inject BindGroup {
+    release :: release_bind_group
+}
+
+#inject PipelineLayout {
+    release :: release_pipeline_layout
+}
+
+#inject ComputePipeline {
+    get_bind_group_layout :: compute_pipeline_get_bind_group_layout
+    release               :: release_compute_pipeline
+}
+
+#inject RenderPipeline {
+    get_bind_group_layout :: render_pipeline_get_bind_group_layout
+    release               :: release_render_pipeline
+}
+
+#inject CommandEncoder {
+    copy_buffer_to_buffer  :: command_encoder_copy_buffer_to_buffer
+    copy_texture_to_buffer :: command_encoder_copy_texture_to_buffer
+    copy_buffer_to_texture :: command_encoder_copy_buffer_to_texture
+    begin_compute_pass     :: command_encoder_begin_compute_pass
+    begin_render_pass      :: command_encoder_begin_render_pass
+    finish                 :: command_encoder_finish
+    release                :: release_command_encoder
+}
+
+#inject ComputePassEncoder {
+    set_pipeline        :: compute_pass_set_pipeline
+    set_bind_group      :: compute_pass_set_bind_group
+    dispatch_workgroups :: compute_pass_dispatch_workgroups
+    end                 :: compute_pass_end
+    release             :: release_compute_pass
+}
+
+#inject RenderPassEncoder {
+    set_pipeline      :: render_pass_set_pipeline
+    set_bind_group    :: render_pass_set_bind_group
+    set_vertex_buffer :: render_pass_set_vertex_buffer
+    set_index_buffer  :: render_pass_set_index_buffer
+    set_viewport      :: render_pass_set_viewport
+    set_scissor_rect  :: render_pass_set_scissor_rect
+    draw              :: render_pass_draw
+    draw_indexed      :: render_pass_draw_indexed
+    end               :: render_pass_end
+    release           :: release_render_pass
+}
+
+#inject CommandBuffer {
+    release :: release_command_buffer
+}
